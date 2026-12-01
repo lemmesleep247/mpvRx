@@ -96,9 +96,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
 import app.gyrolet.mpvrx.R
+import app.gyrolet.mpvrx.domain.media.model.Video
 import app.gyrolet.mpvrx.preferences.AppearancePreferences
 import app.gyrolet.mpvrx.preferences.preference.collectAsState
 import app.gyrolet.mpvrx.presentation.components.ConnectedInfoStatCard
+import app.gyrolet.mpvrx.ui.browser.dialogs.VideoCompressorOverlay
 import app.gyrolet.mpvrx.ui.icons.Icon
 import app.gyrolet.mpvrx.ui.icons.Icons
 import app.gyrolet.mpvrx.ui.player.PlaybackFormatBadge
@@ -107,7 +109,6 @@ import app.gyrolet.mpvrx.ui.player.controls.components.MediaFormatBadges
 import app.gyrolet.mpvrx.ui.player.controls.components.tvFocusHighlight
 import app.gyrolet.mpvrx.ui.player.imageFormatBadge
 import app.gyrolet.mpvrx.ui.player.resolveLocalPath
-import app.gyrolet.mpvrx.ui.player.sourceBadge
 import app.gyrolet.mpvrx.ui.theme.AppConnectedControlShapeTokens
 import app.gyrolet.mpvrx.ui.theme.AppConnectedShapeTokens
 import app.gyrolet.mpvrx.ui.theme.ConnectedLayout
@@ -175,7 +176,9 @@ class MediaInfoActivity : AppCompatActivity() {
     val fallbackTitle = stringResource(R.string.ui_media_info)
     var fileName by remember { mutableStateOf(fallbackTitle) }
     var fileUri by remember { mutableStateOf<Uri?>(null) }
+    var localPath by remember { mutableStateOf<String?>(null) }
     var report by remember { mutableStateOf<MediaInfoOps.Report?>(null) }
+    var compressorOpen by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
       val uri =
@@ -203,6 +206,7 @@ class MediaInfoActivity : AppCompatActivity() {
 
       fileUri = uri
       fileName = mediaInfoDisplayName(context, uri, fallbackTitle)
+      localPath = withContext(Dispatchers.IO) { runCatching { uri.resolveLocalPath(context) }.getOrNull() }
       MediaInfoOps
         .getMediaInfoReport(context, uri, fileName)
         .onSuccess { report = it }
@@ -245,6 +249,24 @@ class MediaInfoActivity : AppCompatActivity() {
           actions = {
             if (loaded != null) {
               Row(modifier = Modifier.padding(end = 12.dp)) {
+                if (fileUri != null && loaded.data.videoStreams.isNotEmpty()) {
+                  FilledTonalIconButton(
+                    onClick = { compressorOpen = true },
+                    colors =
+                      IconButtonDefaults.filledTonalIconButtonColors(
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                      ),
+                  ) {
+                    Icon(
+                      imageVector = Icons.RoundedFilled.FitScreen,
+                      contentDescription = stringResource(R.string.ui_compressor),
+                    )
+                  }
+
+                  Spacer(modifier = Modifier.width(8.dp))
+                }
+
                 FilledTonalIconButton(
                   onClick = {
                     scope.launch {
@@ -311,7 +333,51 @@ class MediaInfoActivity : AppCompatActivity() {
         }
       }
     }
+
+    val compressUri = fileUri
+    if (compressorOpen && compressUri != null) {
+      val video =
+        remember(compressUri, fileName, localPath) {
+          externalVideo(compressUri, fileName, localPath, contentResolver.getType(compressUri))
+        }
+      VideoCompressorOverlay(
+        isOpen = true,
+        videos = listOf(video),
+        onDismiss = { compressorOpen = false },
+      )
+    }
   }
+
+  /**
+   * A file opened from another app has no media library row; the compressor reads size, resolution
+   * and duration from the uri itself. Without a local path it saves to Movies/Compressor.
+   */
+  private fun externalVideo(
+    uri: Uri,
+    displayName: String,
+    path: String?,
+    mimeType: String?,
+  ): Video =
+    Video(
+      id = uri.hashCode().toLong(),
+      title = displayName.substringBeforeLast('.'),
+      displayName = displayName,
+      path = path.orEmpty(),
+      uri = uri,
+      duration = 0L,
+      durationFormatted = "",
+      size = 0L,
+      sizeFormatted = "",
+      dateModified = 0L,
+      dateAdded = 0L,
+      mimeType = mimeType ?: "video/*",
+      bucketId = "",
+      bucketDisplayName = "",
+      width = 0,
+      height = 0,
+      fps = 0f,
+      resolution = "",
+    )
 
   private suspend fun shareMediaInfo(
     content: String,
@@ -835,11 +901,6 @@ internal object MediaInfoDetails {
       remember(mediaInfo, fileName, imageFormatName) {
         mediaInfo.overviewBadges(fileName, imageFormat = imageFormatName)
       }
-    val heroFormatBadge =
-      remember(formatLabel, fileName, imageFormatName) {
-        imageFormatBadge(imageFormatName ?: formatLabel)
-          ?: sourceBadge(normalizeMediaInfoContainer(formatLabel), fileName)
-      }
     val heroChips =
       remember(mediaInfo, sections, imageFormatName) {
         buildList {
@@ -860,7 +921,6 @@ internal object MediaInfoDetails {
           .padding(bottom = 24.dp),
       verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-      // Strong, readable Material Expressive hero anchored by the detected media type.
       ExpressiveInfoCard(
         modifier = Modifier.fillMaxWidth(),
         containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f),
@@ -888,52 +948,17 @@ internal object MediaInfoDetails {
               )
             }
           }
-          Column(
+          Text(
+            text = fileName,
             modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-          ) {
-            val heroPillBg = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
-            Surface(
-              shape = MaterialTheme.shapes.small,
-              color = heroPillBg,
-              contentColor = MaterialTheme.colorScheme.primary,
-            ) {
-              if (heroFormatBadge?.asset != null) {
-                Box(modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)) {
-                  FormatBadge(
-                    badge = heroFormatBadge,
-                    logoHeight = 16.dp,
-                    foreground = MaterialTheme.colorScheme.primary,
-                    darkBackground = MaterialTheme.colorScheme.surface.luminance() < 0.45f,
-                    colorize = colorizeBadges,
-                  )
-                }
-              } else {
-                Text(
-                  text = formatLabel.uppercase(),
-                  style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                  modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                )
-              }
-            }
-            Text(
-              text = fileName,
-              style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-              color = MaterialTheme.colorScheme.onSurface,
-              maxLines = 2,
-              overflow = TextOverflow.Ellipsis,
-            )
-          }
+            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+          )
         }
       }
 
-      if (playbackSnapshot) {
-        Text(
-          text = stringResource(R.string.media_info_playback_snapshot),
-          style = MaterialTheme.typography.bodyMedium,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-      }
       if (formatBadges.isNotEmpty()) {
         val background = MaterialTheme.colorScheme.surfaceContainerLow
         Surface(shape = MaterialTheme.shapes.large, color = background) {
@@ -945,6 +970,13 @@ internal object MediaInfoDetails {
             rowSpacing = 8.dp,
           )
         }
+      }
+      if (playbackSnapshot) {
+        Text(
+          text = stringResource(R.string.media_info_playback_snapshot),
+          style = MaterialTheme.typography.bodyMedium,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
       }
       if (heroChips.isNotEmpty()) {
         HeroChipRow(heroChips)
@@ -1440,9 +1472,10 @@ internal object MediaInfoDetails {
     ) {
       header?.invoke()
       sections.forEachIndexed { index, section ->
-        val format =
-          section.properties.firstOrNull { it.first.equals("Format", ignoreCase = true) }?.second ?: "Unknown"
-        val language = section.properties.firstOrNull { it.first.equals("Language", ignoreCase = true) }?.second
+        fun value(key: String) = section.properties.firstOrNull { it.first.equals(key, ignoreCase = true) }?.second
+
+        val format = value("Format") ?: "Unknown"
+        val language = value("Language")
 
         val badgeLabel = if (language != null) "$format ($language)" else format
 
@@ -1477,7 +1510,13 @@ internal object MediaInfoDetails {
         StreamCard(
           title = "$streamTypeLabel #${index + 1}",
           badge = badgeLabel,
-          formatBadge = streamFormatBadge(streamTypeLabel, format),
+          formatBadge =
+            streamFormatBadge(
+              streamTypeLabel,
+              format,
+              formatProfile = value("Format profile").orEmpty(),
+              codecId = value("Codec ID").orEmpty(),
+            ),
           language = language,
           icon = icon,
           headerBgColor = headerBgColor,
