@@ -421,6 +421,15 @@ private object AudioPresentationMetadataCache {
                     ?: it.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUMARTIST)
                     ?: it.extractMetadata(MediaMetadataRetriever.METADATA_KEY_AUTHOR)
                     ?: it.extractMetadata(MediaMetadataRetriever.METADATA_KEY_COMPOSER)
+                } ?: if (!isNetworkStream &&
+                  app.gyrolet.mpvrx.ui.browser.music.MatroskaAudioTagReader
+                    .isMatroska(cleanPath ?: pathOrUri)
+                ) {
+                  app.gyrolet.mpvrx.ui.browser.music.MatroskaAudioTagReader
+                    .read(context, Uri.parse(pathOrUri), cleanPath ?: pathOrUri)
+                    ?.artist
+                } else {
+                  null
                 },
               motionArtwork = EmbeddedMotionArtwork.animatedBytes(pictureBytes),
               folderMotionArtworkUri = folderMotion,
@@ -757,8 +766,26 @@ private fun AudioSpectrumCaptureEffect(
     visualizerWasOn = visualizerOn
   }
 
-  DisposableEffect(enabled, hasRecordPermission, features) {
-    val analyzer = if (enabled && hasRecordPermission) AudioSpectrumAnalyzer(features) else null
+  var isLifecycleStarted by remember {
+    mutableStateOf(true)
+  }
+  val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+  DisposableEffect(lifecycleOwner) {
+    isLifecycleStarted =
+      lifecycleOwner.lifecycle.currentState
+        .isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)
+    val observer =
+      androidx.lifecycle.LifecycleEventObserver { _, _ ->
+        isLifecycleStarted =
+          lifecycleOwner.lifecycle.currentState
+            .isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)
+      }
+    lifecycleOwner.lifecycle.addObserver(observer)
+    onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+  }
+
+  DisposableEffect(enabled, hasRecordPermission, features, isLifecycleStarted) {
+    val analyzer = if (enabled && hasRecordPermission && isLifecycleStarted) AudioSpectrumAnalyzer(features) else null
     val job =
       scope.launch(Dispatchers.Default) {
         while (isActive && analyzer != null) {
@@ -1106,16 +1133,7 @@ fun AudioPlayerControls(
         )
       }
     }
-  val qualityLabel =
-    stringResource(
-      when (audioFormatInfo?.quality ?: AudioQuality.Unknown) {
-        AudioQuality.HiRes -> R.string.audio_quality_hi_res
-        AudioQuality.Lossless -> R.string.audio_quality_lossless
-        AudioQuality.Lossy -> R.string.audio_quality_lossy
-        AudioQuality.Dsd -> R.string.audio_quality_dsd
-        AudioQuality.Unknown -> R.string.audio_quality_audio
-      },
-    )
+  val qualityLabel = stringResource((audioFormatInfo?.quality ?: AudioQuality.Unknown).labelRes)
   var showAudioFormatDetails by remember(currentItem?.stableId, mediaPath, selectedAudioTrack?.id) {
     mutableStateOf(false)
   }
@@ -1272,9 +1290,9 @@ fun AudioPlayerControls(
     }
   }
 
-  val repeatMode by viewModel.repeatMode.collectAsState()
-  val shuffleEnabled by viewModel.shuffleEnabled.collectAsState()
-  val playlistModeEnabled = viewModel.hasPlaylistSupport()
+  val repeatMode = queueState.repeatMode
+  val shuffleEnabled = queueState.shuffleEnabled
+  val playlistModeEnabled = queueState.isExplicitQueue
   val showVisualizer by viewModel.showVisualizerInAudioPlayer.collectAsState()
   var addToPlaylistDialogOpen by rememberSaveable { mutableStateOf(false) }
   val sheetShown by viewModel.sheetShown.collectAsState()
@@ -1461,6 +1479,7 @@ fun AudioPlayerControls(
   val invertDuration by playerPreferences.invertDuration.collectAsState()
   val showChapterIndicators by playerPreferences.showChapterIndicators.collectAsState()
   val chapters by viewModel.playbackChapters.collectAsState()
+  val pendingChapterSeekState = viewModel.pendingChapterSeek.collectAsStateWithLifecycle()
   val bookChapterIndex by remember(currentItem?.audiobook, chapters, audiobook?.tracks) {
     derivedStateOf {
       val seconds =
@@ -1468,7 +1487,7 @@ fun AudioPlayerControls(
           audiobook?.positionInBook(info.trackId, (filePosition.value * 1000).toLong())?.div(1000f)
         }
           ?: filePosition.value
-      chapters.indexOfLast { it.start <= seconds }
+      viewModel.resolveChapterIndex(chapters, seconds, pendingChapterSeekState.value)
     }
   }
   val seekbarChapters =
@@ -1605,15 +1624,12 @@ fun AudioPlayerControls(
           currentAudioPresentation?.folderMotionArtworkUri != null ||
           motionQuery != null
       )
-  // PlayerActivity uses light status-bar icons; the in-app player follows the app's bar style.
+  val darkMode by appearancePreferences.darkMode.collectAsState()
+  val systemDark = isSystemInDarkTheme()
   val useLightImmersiveHeaderContent =
-    if (showImmersiveArtwork && inAppSheet != null) {
-      val darkMode by appearancePreferences.darkMode.collectAsState()
-      val systemDark = isSystemInDarkTheme()
-      darkMode == DarkMode.Dark || (darkMode == DarkMode.System && systemDark)
-    } else {
-      true
-    }
+    !showImmersiveArtwork ||
+      darkMode == DarkMode.Dark ||
+      (darkMode == DarkMode.System && systemDark)
   val immersiveHeaderContentColor = if (useLightImmersiveHeaderContent) Color.White else Color.Black
   val immersiveSurface by animateColorAsState(
     targetValue =
