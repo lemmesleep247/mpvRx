@@ -20,6 +20,7 @@ import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.os.LocaleListCompat
 import app.gyrolet.mpvrx.BuildConfig
 import app.gyrolet.mpvrx.R
+import app.gyrolet.mpvrx.data.network.proxy.IcyCompatibilityProxy
 import app.gyrolet.mpvrx.data.network.proxy.NetworkStreamingProxy
 import app.gyrolet.mpvrx.data.network.proxy.XtreamStreamingProxy
 import app.gyrolet.mpvrx.domain.network.NetworkPlaybackUri
@@ -78,6 +79,8 @@ data class PlaybackSessionState(
   val youtubeAuthenticationRequired: Boolean = false,
   /** Why the current network media is waiting for data, or null while it plays (or is local). */
   val bufferingReason: BufferingReason? = null,
+  /** Elapsed realtime of the first native PLAYBACK_RESTART for this load, not subsequent seeks. */
+  val playbackStartedAtMs: Long? = null,
 ) {
   val isBuffering: Boolean
     get() = bufferingReason != null
@@ -362,6 +365,7 @@ object PlaybackSession : MPVLib.EventObserver {
   private data class NetworkStreamRegistration(
     val proxy: NetworkStreamingProxy? = null,
     val xtreamProxy: XtreamStreamingProxy? = null,
+    val icyProxy: IcyCompatibilityProxy? = null,
     val streamId: String,
     val archiveDescriptor: android.os.ParcelFileDescriptor? = null,
   )
@@ -628,16 +632,19 @@ object PlaybackSession : MPVLib.EventObserver {
     vararg sources: Map<String, String>,
   ): Map<String, String> =
     nativeLock.withLock {
+      val uri = Uri.parse(playableUri)
+      // Radio mounts bypass yt-dlp, so its browser UA (the sideload default) must not reach them.
+      val userAgent = if (HttpUtils.isDirectRadioUrl(uri)) HttpUtils.DIRECT_RADIO_USER_AGENT else defaultUserAgent
       val headers =
         PlaybackHttpHeaders.withDefault(
           PlaybackHttpHeaders.merge(defaultRequestHeaders, *sources),
           "User-Agent",
-          defaultUserAgent,
+          userAgent,
         )
       if (playableUri.startsWith("http://", ignoreCase = true) ||
         playableUri.startsWith("https://", ignoreCase = true)
       ) {
-        PlaybackHttpHeaders.withDefault(headers, "Referer", HttpUtils.extractRefererDomain(Uri.parse(playableUri)))
+        PlaybackHttpHeaders.withDefault(headers, "Referer", HttpUtils.extractRefererDomain(uri))
       } else {
         headers
       }
@@ -1308,6 +1315,7 @@ object PlaybackSession : MPVLib.EventObserver {
         activeGeneration = nextGeneration,
         paused = true,
         error = null,
+        playbackStartedAtMs = null,
       )
     }
     propBoolean.emit("pause", true)
@@ -1458,6 +1466,7 @@ object PlaybackSession : MPVLib.EventObserver {
           activeGeneration = 0L,
           surfaceAttached = false,
           paused = true,
+          playbackStartedAtMs = null,
         )
       } else {
         it.copy(phase = PlaybackPhase.STOPPING)
@@ -1855,6 +1864,7 @@ object PlaybackSession : MPVLib.EventObserver {
           currentItem = resolvedItem,
           error = null,
           youtubeAuthenticationRequired = false,
+          playbackStartedAtMs = null,
         )
       }
       clearTimelinePropertiesLocked()
@@ -3250,6 +3260,13 @@ object PlaybackSession : MPVLib.EventObserver {
           }
           MPVLib.MpvEvent.MPV_EVENT_PLAYBACK_RESTART -> {
             val current = _state.value
+            if (current.playbackStartedAtMs == null &&
+              current.activeGeneration == current.generation &&
+              loadedGeneration == current.generation &&
+              current.phase in setOf(PlaybackPhase.LOADING, PlaybackPhase.READY, PlaybackPhase.BACKGROUND)
+            ) {
+              updateState { it.copy(playbackStartedAtMs = SystemClock.elapsedRealtime()) }
+            }
             if (pendingEofSeekGeneration == current.generation &&
               loadedGeneration == current.generation &&
               (current.phase == PlaybackPhase.READY || current.phase == PlaybackPhase.BACKGROUND)
@@ -3330,6 +3347,7 @@ object PlaybackSession : MPVLib.EventObserver {
                     activeGeneration = 0L,
                     paused = true,
                     error = error,
+                    playbackStartedAtMs = null,
                   )
                 }
                 propBoolean.emit("pause", true)
@@ -3958,6 +3976,15 @@ object PlaybackSession : MPVLib.EventObserver {
       return ResolvedPlayable(uri, NetworkStreamRegistration(proxy = proxy, streamId = streamId))
     }
 
+    // FFmpeg 9 refuses SHOUTcast v1's "ICY 200 OK" status line, so such radio mounts are played
+    // through a loopback relay that presents it as HTTP/1.0. mpv's headers still reach the origin.
+    if (HttpUtils.requiresIcyRelay(Uri.parse(item.playableUri))) {
+      val streamId = "icy-${streamSequence.incrementAndGet()}"
+      IcyCompatibilityProxy.register(streamId, item.playableUri)?.let { uri ->
+        return ResolvedPlayable(uri, NetworkStreamRegistration(icyProxy = IcyCompatibilityProxy, streamId = streamId))
+      }
+    }
+
     // fd:// descriptors are single-use: mpv consumes and closes them on their first load. Replays
     // of queue items or persisted sessions must re-open a fresh descriptor from the content URI.
     if (item.playableUri.startsWith("fd://") && item.originalUri.startsWith("content://")) {
@@ -3990,6 +4017,7 @@ object PlaybackSession : MPVLib.EventObserver {
       registration.archiveDescriptor?.close()
       registration.proxy?.unregisterStream(registration.streamId)
       registration.xtreamProxy?.unregisterStream(registration.streamId)
+      registration.icyProxy?.unregister(registration.streamId)
     }.onFailure { error -> Log.w(TAG, "Failed to release network stream", error) }
   }
 
