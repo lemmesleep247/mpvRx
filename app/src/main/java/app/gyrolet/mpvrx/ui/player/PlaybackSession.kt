@@ -155,8 +155,23 @@ object PlaybackSession : MPVLib.EventObserver {
   // Increase side/mid ratio without adding peak gain: each row's absolute weights sum to 1.
   private const val SPATIAL_AUDIO_FILTER =
     "@mpvrx-spatial:lavfi=[pan=stereo|c0=0.85*c0-0.15*c1|c1=0.85*c1-0.15*c0]"
+  private const val SKIP_SILENCE_LABEL = "mpvrx-skipsilence"
+
+  // mpvlib's skipsilence filter shortens silence the way ExoPlayer's skip silence does.
+  private const val SKIP_SILENCE_NAME = "skipsilence"
+  private const val SKIP_SILENCE_FILTER = "@$SKIP_SILENCE_LABEL:$SKIP_SILENCE_NAME"
+  private const val CROSSFADE_OPTION = "audio-crossfade"
+  private const val CROSSFADE_NEXT_OPTION = "audio-crossfade-next"
+
+  // How long before its duration eof-reached may come at the real end of a file.
+  private const val END_OF_FILE_SLACK_SECONDS = 2.0
   private var spatialAudioObserverStarted = false
   private var appliedSpatialFilter: String? = null
+
+  // Whether mpv holds the end of the playing song back to crossfade it into the song that load()
+  // starts next (--audio-crossfade-next), and the crossfade's length.
+  @Volatile private var crossfadeIntoNextLoad = false
+  @Volatile private var crossfadeSeconds = 0.0
   private var selectedAutoEqProfile: AutoEqProfile? = null
   private var appliedAutoEqFilter: String? = null
   private var failedAutoEqGeneration: Long? = null
@@ -1843,16 +1858,28 @@ object PlaybackSession : MPVLib.EventObserver {
       // A saved video-track id belongs to the outgoing file only. Never carry it into a new load.
       suspendedVideoTrack = null
       desiredPaused = positionRestoreOverride?.paused ?: false
+      val initialPosition = initialPositionSeconds?.takeIf { it.isFinite() && it > 0.0 }
+
+      // The end of the song that just ended still plays: mpv held it back for --audio-crossfade-next
+      // and crossfades it into this song, so this transition is neither muted nor paused. (Once
+      // that end has played out, keep-open pauses.)
+      val continuesCrossfade =
+        crossfadeIntoNextLoad &&
+          resolvedItem.audiobook == null &&
+          resolvedItem.isDefinitelyAudioOnly() &&
+          positionRestoreOverride == null &&
+          initialPosition == null &&
+          MPVLib.getPropertyBoolean("eof-reached") == true &&
+          MPVLib.getPropertyBoolean("pause") == false
 
       // Keep replacement/startup audio muted until mpv has restarted cleanly. FILE_LOADED can be
       // followed by saved-position and audio-track restoration; without this guard tiny fragments
       // from the pre-restore timeline can reach AudioTrack and sound like a glitch/warble.
-      beginPlaybackTransitionAudioGuardLocked(canRestore = true)
+      if (!continuesCrossfade) beginPlaybackTransitionAudioGuardLocked(canRestore = true)
 
       val generation = _state.value.generation + 1L
       _sleepAtSongEnd.value = false
       sleepTimerEofGeneration = null
-      val initialPosition = initialPositionSeconds?.takeIf { it.isFinite() && it > 0.0 }
       pendingPositionRestoreGeneration =
         generation.takeIf {
           positionRestoreOverride != null || (restoreSavedPosition && !resolvedItem.isDefinitelyAudioOnly())
@@ -1920,7 +1947,7 @@ object PlaybackSession : MPVLib.EventObserver {
 
       val loadOptions =
         buildList {
-          add("pause=yes")
+          if (!continuesCrossfade) add("pause=yes")
           add(
             if (selectVideoForNewFile &&
               (!deferVideoSelectionUntilSurface || ytdlVideoRequiresSelection)
@@ -2596,7 +2623,7 @@ object PlaybackSession : MPVLib.EventObserver {
       if (current.phase != PlaybackPhase.LOADING &&
         MPVLib.getPropertyBoolean("eof-reached") == true &&
         MPVLib.getPropertyDouble("duration")?.let { duration ->
-          duration > 0 && (MPVLib.getPropertyDouble("time-pos") ?: 0.0) >= duration - 2.0
+          duration > 0 && isAtFileEnd(duration, MPVLib.getPropertyDouble("time-pos") ?: 0.0)
         } == true
       ) {
         sleepTimerEofGeneration = current.generation
@@ -2729,7 +2756,7 @@ object PlaybackSession : MPVLib.EventObserver {
 
     val duration = MPVLib.getPropertyDouble("duration")?.takeIf { it.isFinite() && it > 0.0 } ?: return
     val position = MPVLib.getPropertyDouble("time-pos")?.takeIf { it.isFinite() } ?: return
-    if (position < duration - 2.0) return
+    if (!isAtFileEnd(duration, position)) return
     MPVLib.command(*prepareSeekCommandLocked(arrayOf("seek", "0", "absolute+exact")))
   }
 
@@ -2854,6 +2881,109 @@ object PlaybackSession : MPVLib.EventObserver {
           }
         }
     }
+    nativeEvents.launch {
+      audioPreferences.skipSilence.changes().collect {
+        nativeLock.withLock { applySkipSilenceLocked() }
+      }
+    }
+    nativeEvents.launch {
+      combine(
+        audioPreferences.crossfadeSeconds.changes(),
+        playerPreferences.autoplayNextAudio.changes(),
+        _queue,
+        _sleepAtSongEnd,
+      ) { _, _, _, _ -> }
+        .collect { nativeLock.withLock { applyCrossfadeLocked() } }
+    }
+  }
+
+  /**
+   * mpvlib crossfades into the file mpv plays next by itself, but this app replaces the playing file
+   * instead (loadfile replace with keep-open). --audio-crossfade-next tells mpv that load() starts
+   * another song once this one ends, so mpv holds the end of it back to play over that song.
+   */
+  private fun applyCrossfadeLocked() {
+    if (!nativeCoreReady) return
+    runCatching {
+      // The queue moves on before load() replaces a song whose crossfade already started.
+      if (crossfadeIntoNextLoad && MPVLib.getPropertyBoolean("eof-reached") == true) return
+      val seconds =
+        if (MpvConfigOverridePolicy.isOwnedByMpvConf(CROSSFADE_OPTION)) {
+          MPVLib.getPropertyDouble(CROSSFADE_OPTION) ?: 0.0
+        } else {
+          audioPreferences.crossfadeSeconds
+            .get()
+            .coerceIn(0, AudioPreferences.MAX_CROSSFADE_SECONDS)
+            .toDouble()
+            .also { MPVLib.setPropertyDouble(CROSSFADE_OPTION, it) }
+        }
+      val intoNext = seconds > 0.0 && loadsNextSongAtEndLocked()
+      MPVLib.setPropertyBoolean(CROSSFADE_NEXT_OPTION, intoNext)
+      crossfadeSeconds = seconds
+      crossfadeIntoNextLoad = intoNext
+    }.onFailure { error ->
+      Log.w(TAG, "Unable to update crossfade", error)
+    }
+  }
+
+  /** Whether the end-of-file handlers load() a different song once the playing song ends. */
+  private fun loadsNextSongAtEndLocked(): Boolean {
+    val current = _state.value.currentItem ?: return false
+    val queue = _queue.value
+    if (_sleepAtSongEnd.value ||
+      current.audiobook != null ||
+      !current.isDefinitelyAudioOnly() ||
+      queue.items.size < 2 ||
+      queue.repeatMode == RepeatMode.ONE ||
+      (!playerPreferences.autoplayNextAudio.get() && queue.repeatMode != RepeatMode.ALL)
+    ) {
+      return false
+    }
+    val next = PlaybackQueueReducer.peekNext(queue) ?: return false
+    return next.audiobook == null && next.isDefinitelyAudioOnly() && !next.requiresTorrentResolution()
+  }
+
+  internal fun isAtFileEnd(
+    duration: Double,
+    position: Double,
+  ): Boolean {
+    val crossfadeSlack = if (crossfadeIntoNextLoad) minOf(crossfadeSeconds, duration / 2) else 0.0
+    val endThreshold = duration - END_OF_FILE_SLACK_SECONDS - crossfadeSlack
+    if (duration <= 0.0 || position >= endThreshold) return true
+
+    return withReadyCore(false) {
+      if (MPVLib.getPropertyBoolean("eof-reached") != true) return@withReadyCore false
+      val filters = MPVLib.getPropertyNode("af")?.asArray()
+      val skippingSilence =
+        filters?.any { it["name"]?.asString() == SKIP_SILENCE_NAME && it["enabled"]?.asBoolean() == true } == true
+      if (!skippingSilence) return@withReadyCore false
+
+      // The demuxer may have finished while the audible clock is still before a skipped
+      // stretch. For streams, still require that the reader made it to the end of the track.
+      val cache = MPVLib.getPropertyNode("demuxer-cache-state") ?: return@withReadyCore false
+      if (cache["eof"]?.asBoolean() != true) return@withReadyCore false
+      val readerPosition = cache["reader-pts"]?.asDouble()
+      readerPosition?.let { it >= endThreshold } ?: !activeFileUsesNetworkLocked()
+    }
+  }
+
+  /** Keeps mpvlib's skipsilence filter first in the chain while skip silence is on. */
+  private fun applySkipSilenceLocked() {
+    if (!nativeCoreReady || MpvConfigOverridePolicy.isOwnedByMpvConf("af")) return
+    runCatching {
+      // Encoded passthrough must reach the receiver unchanged.
+      val desired =
+        audioPreferences.skipSilence.get() &&
+          MPVLib.getPropertyString("audio-params/format")?.startsWith("spdif") != true &&
+          MPVLib.getPropertyString("audio-out-params/format")?.startsWith("spdif") != true
+      val filters = MPVLib.getPropertyNode("af")?.toObject<List<JsonObject>>(Json).orEmpty()
+      val present = filters.any { (it["label"] as? JsonPrimitive)?.content == SKIP_SILENCE_LABEL }
+      if (present && !desired) MPVLib.command("af", "remove", "@$SKIP_SILENCE_LABEL")
+      // First in the chain, so the filters after it do not change what counts as silence.
+      if (!present && desired) MPVLib.command("af", "pre", SKIP_SILENCE_FILTER)
+    }.onFailure { error ->
+      Log.w(TAG, "Unable to update skip silence", error)
+    }
   }
 
   private fun shouldApplySpatialAudioLocked(): Boolean {
@@ -2883,6 +3013,8 @@ object PlaybackSession : MPVLib.EventObserver {
 
   private fun applySpatialAudioLocked() {
     if (!nativeCoreReady || MpvConfigOverridePolicy.isOwnedByMpvConf("af")) return
+    // Track changes and channel settings can replace or rebuild the filter chain.
+    applySkipSilenceLocked()
     var changed = false
     runCatching {
       val desired = desiredSpatialFilterLocked()
@@ -3198,6 +3330,7 @@ object PlaybackSession : MPVLib.EventObserver {
               updateState { it.copy(phase = PlaybackPhase.LOADING, activeGeneration = it.generation) }
               beginSessionBatteryMeasurementLocked(_state.value.generation)
               applySpatialAudioLocked()
+              applyCrossfadeLocked()
             }
             if (supersededStopGeneration != 0L && _state.value.generation > supersededStopGeneration) {
               // libmpv normally delivers the old STOP END_FILE before START_FILE for the replacement.

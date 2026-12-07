@@ -118,6 +118,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -153,7 +154,6 @@ import androidx.lifecycle.repeatOnLifecycle
 import androidx.palette.graphics.Palette
 import app.gyrolet.mpvrx.R
 import app.gyrolet.mpvrx.data.artwork.MotionArtworkQuery
-import app.gyrolet.mpvrx.database.repository.PlaylistRepository
 import app.gyrolet.mpvrx.domain.media.model.Video
 import app.gyrolet.mpvrx.domain.thumbnail.EmbeddedArtworkResolver
 import app.gyrolet.mpvrx.domain.thumbnail.getArtwork
@@ -166,10 +166,7 @@ import app.gyrolet.mpvrx.preferences.LyricsTranslationDisplayMode
 import app.gyrolet.mpvrx.preferences.PlayerButton
 import app.gyrolet.mpvrx.preferences.PlayerPreferences
 import app.gyrolet.mpvrx.preferences.preference.collectAsState
-import app.gyrolet.mpvrx.presentation.components.AudioFormatArtworkBadge
 import app.gyrolet.mpvrx.presentation.components.RemoteImage
-import app.gyrolet.mpvrx.repository.JellyfinRepository
-import app.gyrolet.mpvrx.repository.NavidromeRepository
 import app.gyrolet.mpvrx.ui.browser.dialogs.AddToPlaylistDialog
 import app.gyrolet.mpvrx.ui.browser.dialogs.toPlaylistCandidates
 import app.gyrolet.mpvrx.ui.icons.AnimatedIcon
@@ -178,11 +175,12 @@ import app.gyrolet.mpvrx.ui.icons.Icons
 import app.gyrolet.mpvrx.ui.liquidglass.LocalKyantPlayerBackdrop
 import app.gyrolet.mpvrx.ui.liquidglass.outsideShadow
 import app.gyrolet.mpvrx.ui.player.AudioQuality
-import app.gyrolet.mpvrx.ui.player.DeclaredPlaybackMediaKind
+import app.gyrolet.mpvrx.ui.player.BEST_PART_MIN_DURATION_MS
 import app.gyrolet.mpvrx.ui.player.EmbeddedMotionArtwork
 import app.gyrolet.mpvrx.ui.player.InAppMusicSheetState
 import app.gyrolet.mpvrx.ui.player.MotionArtworkImage
 import app.gyrolet.mpvrx.ui.player.Panels
+import app.gyrolet.mpvrx.ui.player.PlaybackFavorites
 import app.gyrolet.mpvrx.ui.player.PlaybackPhase
 import app.gyrolet.mpvrx.ui.player.PlaybackQueueReducer
 import app.gyrolet.mpvrx.ui.player.PlaybackSession
@@ -191,6 +189,7 @@ import app.gyrolet.mpvrx.ui.player.PlayerViewModel
 import app.gyrolet.mpvrx.ui.player.RepeatMode
 import app.gyrolet.mpvrx.ui.player.Sheets
 import app.gyrolet.mpvrx.ui.player.controls.components.AbLoopIcon
+import app.gyrolet.mpvrx.ui.player.controls.components.BestPartArtworkBadge
 import app.gyrolet.mpvrx.ui.player.controls.components.FormatBadge
 import app.gyrolet.mpvrx.ui.player.controls.components.MiniAudioVisualizer
 import app.gyrolet.mpvrx.ui.player.controls.components.SeekbarWithTimers
@@ -208,7 +207,6 @@ import app.gyrolet.mpvrx.ui.player.controls.components.stableNumericWidth
 import app.gyrolet.mpvrx.ui.player.controls.components.tvFocusHighlight
 import app.gyrolet.mpvrx.ui.player.controls.components.tvInitialFocus
 import app.gyrolet.mpvrx.ui.player.controls.components.withTabularDigits
-import app.gyrolet.mpvrx.ui.player.declaredMediaKind
 import app.gyrolet.mpvrx.ui.player.inAppMusicSheetDrag
 import app.gyrolet.mpvrx.ui.player.playerSheetAnchor
 import app.gyrolet.mpvrx.ui.player.rememberMotionArtworkDrawable
@@ -240,6 +238,7 @@ import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -962,6 +961,28 @@ private fun Modifier.artworkHeaderVignette(
     }
   }
 
+private fun Modifier.landscapeArtworkVignette(
+  shadeColor: Color,
+  topInset: Dp,
+): Modifier =
+  drawWithCache {
+    val fadeHeight = minOf((topInset + 60.dp).toPx(), size.height * 0.30f)
+    if (fadeHeight <= 0f) return@drawWithCache onDrawWithContent { drawContent() }
+    val shade =
+      Brush.verticalGradient(
+        0f to shadeColor.copy(alpha = 0.66f),
+        0.28f to shadeColor.copy(alpha = 0.52f),
+        0.56f to shadeColor.copy(alpha = 0.22f),
+        0.84f to shadeColor.copy(alpha = 0.045f),
+        1f to shadeColor.copy(alpha = 0f),
+        endY = fadeHeight,
+      )
+    onDrawWithContent {
+      drawContent()
+      drawRect(shade, size = Size(size.width, fadeHeight))
+    }
+  }
+
 @Composable
 private fun ImmersiveArtworkBackground(
   bitmap: Bitmap?,
@@ -971,6 +992,7 @@ private fun ImmersiveArtworkBackground(
   remoteMotionQuery: MotionArtworkQuery?,
   isPlaying: Boolean,
   landscape: Boolean,
+  artworkTopShade: Modifier,
   swipeOffset: androidx.compose.runtime.State<Float>,
   previousBitmap: Bitmap?,
   previousArtworkUrl: String?,
@@ -1020,7 +1042,7 @@ private fun ImmersiveArtworkBackground(
             drawContent()
             drawRect(artworkMask, blendMode = BlendMode.DstIn)
           }
-        },
+        }.then(artworkTopShade),
     ) {
       if (direction > 0 && hasPrevious) {
         Box(
@@ -1370,160 +1392,13 @@ fun AudioPlayerControls(
   val actionHaptics =
     app.gyrolet.mpvrx.ui.utils
       .rememberAppHaptics()
-  val playlistRepository = koinInject<PlaylistRepository>()
-  val jellyfinRepository = koinInject<JellyfinRepository>()
-  val jellyfinServers by jellyfinRepository.allServers.collectAsState(initial = emptyList())
-  val navidromeRepository = koinInject<NavidromeRepository>()
-  val navidromeServers by navidromeRepository.allServers.collectAsState(initial = emptyList())
   val coroutineScope = rememberCoroutineScope()
-  val activeTrackPath = mediaPath?.takeIf { it.isNotBlank() } ?: currentMediaSource
 
-  val jellyfinInfo =
-    remember(activeTrackPath, mediaPath) {
-      val path = mediaPath?.takeIf { it.isNotBlank() } ?: activeTrackPath
-      if (path.isNullOrBlank()) {
-        null
-      } else {
-        val uri = runCatching { Uri.parse(path) }.getOrNull()
-        if (uri == null) {
-          null
-        } else {
-          val pathSegments = uri.pathSegments
-          val mediaIndex =
-            pathSegments.indexOfFirst {
-              it.equals("Videos", ignoreCase = true) ||
-                it.equals("Audio", ignoreCase = true) ||
-                it.equals("Items", ignoreCase = true)
-            }
-          if (mediaIndex != -1 && mediaIndex + 1 < pathSegments.size) {
-            val itemId = pathSegments[mediaIndex + 1]
-            val apiKey = uri.getQueryParameter("api_key") ?: uri.getQueryParameter("ApiKey")
-            val scheme = uri.scheme ?: "http"
-            val authority = uri.encodedAuthority
-            val subPathSegments = pathSegments.subList(0, mediaIndex)
-            val baseUrl =
-              if (authority != null) {
-                if (subPathSegments.isEmpty()) {
-                  "$scheme://$authority"
-                } else {
-                  "$scheme://$authority/" + subPathSegments.joinToString("/")
-                }
-              } else {
-                null
-              }
-            if (itemId.isNotBlank() && baseUrl != null) {
-              Triple(baseUrl, itemId, apiKey)
-            } else {
-              null
-            }
-          } else {
-            null
-          }
-        }
-      }
-    }
-
-  val activeJellyfinServer =
-    remember(jellyfinServers, jellyfinInfo) {
-      if (jellyfinInfo == null) {
-        null
-      } else {
-        jellyfinServers.firstOrNull { s ->
-          s.serverUrl.contains(runCatching { Uri.parse(jellyfinInfo.first).host.orEmpty() }.getOrDefault("")) ||
-            (!jellyfinInfo.third.isNullOrBlank() && s.accessToken == jellyfinInfo.third)
-        } ?: jellyfinServers.firstOrNull()
-      }
-    }
-
-  var jellyfinFavoriteOverride by remember(activeTrackPath, mediaPath) { mutableStateOf<Boolean?>(null) }
-
-  LaunchedEffect(activeJellyfinServer, jellyfinInfo?.second) {
-    val server = activeJellyfinServer
-    val itemId = jellyfinInfo?.second
-    if (server != null && !itemId.isNullOrBlank()) {
-      val item =
-        withContext(Dispatchers.IO) {
-          jellyfinRepository.getItem(server, itemId).getOrNull()
-        }
-      if (item != null) {
-        jellyfinFavoriteOverride = item.isFavorite
-      }
-    }
-  }
-
-  val navidromeInfo =
-    remember(activeTrackPath, mediaPath, currentMediaSource) {
-      val path = mediaPath?.takeIf { it.isNotBlank() } ?: activeTrackPath ?: currentMediaSource
-      if (path.isNullOrBlank()) {
-        null
-      } else {
-        val uri = runCatching { Uri.parse(path) }.getOrNull()
-        if (uri == null) {
-          null
-        } else {
-          if (uri.path?.contains("/rest/stream", ignoreCase = true) == true ||
-            uri.path?.contains("stream.view", ignoreCase = true) == true ||
-            uri.query?.contains("stream.view", ignoreCase = true) == true
-          ) {
-            val songId = uri.getQueryParameter("id")
-            val username = uri.getQueryParameter("u")
-            val scheme = uri.scheme ?: "http"
-            val authority = uri.encodedAuthority
-            val baseUrl = if (authority != null) "$scheme://$authority" else null
-            if (!songId.isNullOrBlank()) {
-              Triple(baseUrl, songId, username)
-            } else {
-              null
-            }
-          } else {
-            null
-          }
-        }
-      }
-    }
-
-  val activeNavidromeServer =
-    remember(navidromeServers, navidromeInfo) {
-      if (navidromeInfo == null) {
-        null
-      } else {
-        navidromeServers.firstOrNull { s ->
-          s.serverUrl.contains(
-            runCatching { Uri.parse(navidromeInfo.first.orEmpty()).host.orEmpty() }.getOrDefault(""),
-          ) ||
-            (!navidromeInfo.third.isNullOrBlank() && s.username == navidromeInfo.third)
-        } ?: navidromeServers.firstOrNull()
-      }
-    }
-
-  var navidromeFavoriteOverride by remember(activeTrackPath, mediaPath) { mutableStateOf<Boolean?>(null) }
-
-  LaunchedEffect(activeNavidromeServer, navidromeInfo?.second) {
-    val server = activeNavidromeServer
-    val songId = navidromeInfo?.second
-    if (server != null && !songId.isNullOrBlank()) {
-      val song =
-        withContext(Dispatchers.IO) {
-          navidromeRepository.getSong(server, songId).getOrNull()
-        }
-      if (song != null) {
-        navidromeFavoriteOverride = song.isFavorite
-      }
-    }
-  }
-
-  val isCurrentTrackFavoriteLocal by remember(activeTrackPath, mediaPath) {
-    playlistRepository.observeIsFavorite(
-      (
-        mediaPath?.takeIf {
-          it.isNotBlank()
-        } ?: activeTrackPath
-      ).orEmpty(),
-      isAudio = true,
-    )
-  }.collectAsState(initial = false)
-
-  val isCurrentTrackFavorite = jellyfinFavoriteOverride ?: navidromeFavoriteOverride ?: isCurrentTrackFavoriteLocal
+  // The notification's and the widget's heart share this favorite, so a tap on any of them shows here.
+  LaunchedEffect(currentItem?.stableId) { currentItem?.let(PlaybackFavorites::showInMusicPlayer) }
+  val isCurrentTrackFavorite by remember(currentItem) {
+    currentItem?.let { PlaybackFavorites.observe(context, it, playsAsAudio = true) } ?: flowOf(false)
+  }.collectAsStateWithLifecycle(initialValue = false)
 
   val seekbarStyle by appearancePreferences.seekbarStyle.collectAsState()
   val invertDuration by playerPreferences.invertDuration.collectAsState()
@@ -1662,25 +1537,28 @@ fun AudioPlayerControls(
     if (flushInPlaceLyrics) Modifier.padding(start = 16.dp, top = 6.dp, end = 16.dp) else Modifier
   // Visibility-independent insets keep the layout still while bars re-dispatch on resume.
   val stableInsets = WindowInsets.systemBarsIgnoringVisibility.union(WindowInsets.displayCutout)
+  val hasArtwork =
+    albumArtBitmap != null ||
+      !currentArtworkUri.isNullOrBlank() ||
+      currentAudioPresentation?.motionArtwork != null ||
+      currentAudioPresentation?.folderMotionArtworkUri != null ||
+      motionQuery != null
   val showImmersiveArtwork =
-    !useDualPane &&
-      immersiveArtworkEnabled &&
-      !showVisualizer &&
-      !showInPlaceLyrics &&
-      (
-        albumArtBitmap != null ||
-          !currentArtworkUri.isNullOrBlank() ||
-          currentAudioPresentation?.motionArtwork != null ||
-          currentAudioPresentation?.folderMotionArtworkUri != null ||
-          motionQuery != null
-      )
+    !useDualPane && immersiveArtworkEnabled && !showVisualizer && !showInPlaceLyrics && hasArtwork
   val darkMode by appearancePreferences.darkMode.collectAsState()
   val systemDark = isSystemInDarkTheme()
-  val useLightImmersiveHeaderContent =
-    !showImmersiveArtwork ||
-      darkMode == DarkMode.Dark ||
-      (darkMode == DarkMode.System && systemDark)
-  val immersiveHeaderContentColor = if (useLightImmersiveHeaderContent) Color.White else Color.Black
+  val useLightHeaderContent = darkMode == DarkMode.Dark || (darkMode == DarkMode.System && systemDark)
+  val immersiveHeaderContentColor = if (useLightHeaderContent) Color.White else Color.Black
+  val headerShadeColor = if (useLightHeaderContent) Color.Black else Color.White
+  val topInset = with(LocalDensity.current) { stableInsets.getTop(this).toDp() }
+  val landscapeTopShade =
+    remember(isPortrait, useDualPane, topInset, headerShadeColor) {
+      if (!isPortrait && !useDualPane && topInset > 0.dp) {
+        Modifier.landscapeArtworkVignette(headerShadeColor, topInset)
+      } else {
+        Modifier
+      }
+    }
   val immersiveSurfaceTarget =
     if (showImmersiveArtwork) {
       Color(ColorUtils.blendARGB(colorScheme.surface.toArgb(), artworkPalette.primary, 0.10f))
@@ -1784,6 +1662,7 @@ fun AudioPlayerControls(
         remoteMotionQuery = motionQuery?.takeIf { activeCoverOverride == null },
         isPlaying = isPlaying,
         landscape = !isPortrait,
+        artworkTopShade = landscapeTopShade,
         swipeOffset = animatableOffsetX.asState(),
         previousBitmap = swipePrevCoverBitmap,
         previousArtworkUrl =
@@ -1799,24 +1678,22 @@ fun AudioPlayerControls(
         hasNext = nextItem != null,
       )
     }
-    if (showImmersiveArtwork) {
-      val topInset = with(LocalDensity.current) { stableInsets.getTop(this).toDp() }
+    if (isPortrait && showImmersiveArtwork) {
       val protectedHeight = topInset + 54.dp
-      val vignetteHeight = protectedHeight + if (isPortrait) 112.dp else 72.dp
+      val vignetteHeight = protectedHeight + 112.dp
       val fadeStart = protectedHeight / vignetteHeight
-      val shadeColor = if (useLightImmersiveHeaderContent) Color.Black else Color.White
       val vignette =
-        remember(shadeColor, fadeStart) {
+        remember(headerShadeColor, fadeStart) {
           Brush.verticalGradient(
-            0f to shadeColor.copy(alpha = 0.78f),
-            fadeStart to shadeColor.copy(alpha = 0.68f),
-            (fadeStart + (1f - fadeStart) * 0.5f) to shadeColor.copy(alpha = 0.24f),
-            1f to shadeColor.copy(alpha = 0f),
+            0f to headerShadeColor.copy(alpha = 0.78f),
+            fadeStart to headerShadeColor.copy(alpha = 0.68f),
+            (fadeStart + (1f - fadeStart) * 0.5f) to headerShadeColor.copy(alpha = 0.24f),
+            1f to headerShadeColor.copy(alpha = 0f),
           )
         }
       Box(Modifier.fillMaxWidth().height(vignetteHeight).background(vignette))
-    } else if (!showVisualizer && !showInPlaceLyrics) {
-      val headerFadeHeight = with(LocalDensity.current) { stableInsets.getTop(this).toDp() } + 144.dp
+    } else if (isPortrait && !showVisualizer && !showInPlaceLyrics) {
+      val headerFadeHeight = topInset + 144.dp
       Box(
         Modifier
           .fillMaxWidth()
@@ -1880,6 +1757,14 @@ fun AudioPlayerControls(
         } else {
           48.dp
         }
+      val musicSeekable by PlaybackSession.propBoolean["seekable"].collectAsStateWithLifecycle()
+      val isLiveMedia by viewModel.isLiveMedia.collectAsStateWithLifecycle()
+      val bestPartDurationMs = if (currentDurSec.isFinite()) (currentDurSec * 1_000.0).toLong() else 0L
+      val canJumpToBestPart =
+        currentItem != null && !isLiveMedia &&
+          musicSeekable == true && bestPartDurationMs >= BEST_PART_MIN_DURATION_MS &&
+          (playbackState.phase == PlaybackPhase.READY || playbackState.phase == PlaybackPhase.BACKGROUND) &&
+          (abLoopA == null || abLoopB == null)
       val headerBar = @Composable {
         Box(modifier = Modifier.fillMaxWidth()) {
           ReactiveIconButton(
@@ -1924,13 +1809,10 @@ fun AudioPlayerControls(
             } else {
               MaterialTheme.colorScheme.onSurfaceVariant
             }
+          val headerTextModifier = Modifier.align(Alignment.Center).padding(horizontal = audioHeaderSize + 4.dp)
           if (isCompactLandscape && audioFormatInfo != null && audioFormatInfo.codecBadge.asset != null) {
             Row(
-              modifier =
-                Modifier
-                  .align(Alignment.Center)
-                  .padding(horizontal = audioHeaderSize + 4.dp)
-                  .clickable { onOpenSheet(Sheets.AudioProperties) },
+              modifier = headerTextModifier.clickable { onOpenSheet(Sheets.AudioProperties) },
               verticalAlignment = Alignment.CenterVertically,
               horizontalArrangement = Arrangement.spacedBy(5.dp),
             ) {
@@ -1970,12 +1852,9 @@ fun AudioPlayerControls(
               maxLines = 1,
               overflow = TextOverflow.Ellipsis,
               modifier =
-                Modifier
-                  .align(Alignment.Center)
-                  .padding(horizontal = audioHeaderSize + 4.dp)
-                  .clickable(
-                    enabled = isCompactLandscape && audioFormatInfo != null,
-                  ) { onOpenSheet(Sheets.AudioProperties) },
+                headerTextModifier.clickable(enabled = isCompactLandscape && audioFormatInfo != null) {
+                  onOpenSheet(Sheets.AudioProperties)
+                },
             )
           }
 
@@ -2097,6 +1976,8 @@ fun AudioPlayerControls(
                   } else {
                     Modifier.fillMaxSize()
                   }
+                val coverTopShade =
+                  if (isPortrait) Modifier.artworkHeaderVignette(immersiveSurfaceColor, 120.dp) else Modifier
                 val density = LocalDensity.current
                 val gap = with(density) { 24.dp.toPx() }
                 val swipeWidth = if (showImmersiveArtwork) immersiveViewportWidthPx else containerWidthPx
@@ -2123,6 +2004,8 @@ fun AudioPlayerControls(
                         } else {
                           1f
                         },
+                      ).then(
+                        if (!showImmersiveArtwork && hasArtwork) landscapeTopShade else Modifier,
                       ).pointerInput(
                         viewModel,
                         showVisualizer,
@@ -2233,7 +2116,7 @@ fun AudioPlayerControls(
                             it.isNotBlank() && !isLocalArtworkSource(prevItem.originalUri)
                           },
                         contentScale = if (isAudiobook) ContentScale.Fit else ContentScale.Crop,
-                        modifier = Modifier.artworkHeaderVignette(immersiveSurfaceColor, 120.dp),
+                        modifier = coverTopShade,
                       )
                     }
                   }
@@ -2256,7 +2139,7 @@ fun AudioPlayerControls(
                             it.isNotBlank() && !isLocalArtworkSource(nextItem.originalUri)
                           },
                         contentScale = if (isAudiobook) ContentScale.Fit else ContentScale.Crop,
-                        modifier = Modifier.artworkHeaderVignette(immersiveSurfaceColor, 120.dp),
+                        modifier = coverTopShade,
                       )
                     }
                   }
@@ -2291,14 +2174,18 @@ fun AudioPlayerControls(
                             motionQuery?.takeIf {
                               activeCoverOverride == null && !showVisualizer && !showInPlaceLyrics
                             },
-                          modifier = Modifier.artworkHeaderVignette(immersiveSurfaceColor, 120.dp),
+                          modifier = coverTopShade,
                         )
                       }
 
                       if (isAudioOnly && !isAudiobook && activeCoverOverride == null) {
-                        AudioFormatArtworkBadge(
+                        BestPartArtworkBadge(
                           format = audioFormatInfo,
-                          modifier = Modifier.align(Alignment.BottomEnd).padding(12.dp),
+                          viewModel = viewModel,
+                          generation = playbackState.generation,
+                          durationMs = bestPartDurationMs,
+                          enabled = canJumpToBestPart,
+                          modifier = Modifier.align(Alignment.BottomEnd),
                         )
                       }
                     }
@@ -2589,44 +2476,11 @@ fun AudioPlayerControls(
               // Favorite Button (right before Add to Playlist)
               ReactiveIconButton(
                 onClick = {
-                  val path = mediaPath?.takeIf { it.isNotBlank() } ?: activeTrackPath ?: return@ReactiveIconButton
-                  val server = activeJellyfinServer
-                  val itemId = jellyfinInfo?.second
-                  val navServer = activeNavidromeServer
-                  val navSongId = navidromeInfo?.second
-                  val newFavState = !isCurrentTrackFavorite
-
+                  val item = currentItem ?: return@ReactiveIconButton
                   coroutineScope.launch {
-                    // Toggle local Room favorite state
-                    playlistRepository.toggleFavorite(
-                      filePath = path,
-                      fileName = displayTitle,
-                      isAudio =
-                        when (currentItem?.declaredMediaKind()) {
-                          DeclaredPlaybackMediaKind.AUDIO -> true
-                          DeclaredPlaybackMediaKind.VIDEO -> false
-                          else -> isAudioOnly || !switchedToAudio
-                        },
-                    )
-                    actionHaptics.selection(newFavState)
-                    // Toggle Jellyfin server favorite status via API if playing from Jellyfin
-                    if (server != null && !itemId.isNullOrBlank()) {
-                      jellyfinFavoriteOverride = newFavState
-                      withContext(Dispatchers.IO) {
-                        jellyfinRepository.toggleFavorite(server = server, itemId = itemId, isFavorite = newFavState)
-                      }
-                    }
-                    // Toggle Navidrome server favorite status via API if playing from Navidrome
-                    if (navServer != null && !navSongId.isNullOrBlank()) {
-                      navidromeFavoriteOverride = newFavState
-                      withContext(Dispatchers.IO) {
-                        navidromeRepository.toggleFavorite(
-                          server = navServer,
-                          songId = navSongId,
-                          isFavorite = newFavState,
-                        )
-                      }
-                    }
+                    val favorite =
+                      PlaybackFavorites.toggle(context, item, displayTitle, playsAsAudio = true) ?: return@launch
+                    actionHaptics.selection(favorite)
                   }
                 },
                 modifier = Modifier.size(if (isCompactLandscape) 32.dp else 40.dp),
@@ -3033,7 +2887,6 @@ fun AudioPlayerControls(
           }
 
         androidx.compose.runtime.key(audiobook?.book?.id ?: currentItem?.stableId) {
-          val isLiveMedia by viewModel.isLiveMedia.collectAsState()
           SeekbarWithTimers(
             isLive = isLiveMedia,
             position = timelinePosition,
@@ -3068,9 +2921,10 @@ fun AudioPlayerControls(
                     color = pillBg,
                     modifier =
                       Modifier.combinedClickable(
-                        onClick = { showAudioFormatDetails = !showAudioFormatDetails },
-                        onLongClick = { onOpenSheet(Sheets.AudioProperties) },
-                        onLongClickLabel = stringResource(R.string.audio_information_title),
+                        onClick = { onOpenSheet(Sheets.AudioProperties) },
+                        onClickLabel = stringResource(R.string.audio_information_title),
+                        onLongClick = { showAudioFormatDetails = !showAudioFormatDetails },
+                        onLongClickLabel = stringResource(R.string.audio_info_toggle_chip_details),
                       ),
                   ) {
                     if (!showAudioFormatDetails && codecBadge.asset != null) {
