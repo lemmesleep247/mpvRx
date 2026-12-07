@@ -80,6 +80,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -180,6 +181,7 @@ fun PlayerSheet(
   // How far a back gesture has pulled the sheet, shrinking it toward its bottom edge (Material 3).
   val backPreview = remember { Animatable(0f) }
   val sheetScope = rememberCoroutineScope()
+
   fun settleBackPreview() {
     sheetScope.launch { backPreview.animateTo(0f, spring(dampingRatio = 1f, stiffness = 900f)) }
   }
@@ -241,7 +243,8 @@ fun PlayerSheet(
     Box(
       Modifier
         .matchParentSize()
-        .background(Color.Black.copy(alpha))
+        // Read the fading scrim while drawing so opening a sheet does not recompose this host.
+        .drawBehind { drawRect(Color.Black.copy(alpha)) }
         .focusProperties { canFocus = false }
         .then(
           if (scrimBlocksTouches) {

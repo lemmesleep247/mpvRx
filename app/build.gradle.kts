@@ -60,7 +60,7 @@ val sideloadDistributions = setOf("standard", "noVulkan", "fongmi")
 // AGP cannot build an app bundle while ABI splits produce multiple APKs (issuetracker 402800800).
 val isBundleBuild =
   gradle.startParameter.taskNames.any { it.substringAfterLast(':').startsWith("bundle") }
-val releaseVersionCode = 306
+val releaseVersionCode = 307
 val versionCodeBandSize = 10_000
 val stableVersionCode = releaseVersionCode * versionCodeBandSize + (versionCodeBandSize - 1)
 val ciUpdateBaseCode =
@@ -108,7 +108,7 @@ android {
     targetSdk = 36
     // Stable occupies the top of its version band.
     versionCode = stableVersionCode
-    versionName = "3.2.0"
+    versionName = "3.3.0"
 
     vectorDrawables {
       useSupportLibrary = true
@@ -303,6 +303,9 @@ android {
 
   @Suppress("UnstableApiUsage")
   androidResources {
+    // Android 11+ requires resources.arsc to be uncompressed and 4-byte aligned.
+    // AGP's APK packaging/zipalign pipeline aligns the stored entry automatically.
+    noCompress += "arsc"
     generateLocaleConfig = true
   }
 
@@ -375,7 +378,12 @@ androidComponents {
           },
         )
       } else {
-        val baseCode = if (isCiUpdate) checkNotNull(ciUpdateBaseCode) else output.versionCode.orNull ?: stableVersionCode
+        val baseCode =
+          if (isCiUpdate) {
+            checkNotNull(ciUpdateBaseCode)
+          } else {
+            output.versionCode.orNull ?: stableVersionCode
+          }
         output.versionCode.set(baseCode * 10 + (abiCodes[abi] ?: 0))
       }
     }
@@ -399,6 +407,11 @@ composeCompiler {
 
 room {
   schemaDirectory("$projectDir/schemas")
+}
+
+ktlint {
+  // 1.8 is the first release that accepts Kotlin's unnamed `val _` for deliberately ignored results.
+  version.set(libs.versions.ktlintCli.get())
 }
 
 // Ship no ART profiles: AGP otherwise compiles the AndroidX libraries' own profiles into each release.
@@ -514,22 +527,22 @@ fun getCommitCount(): String = runCommand("git rev-list --count HEAD") ?: "0"
 
 fun getCommitSha(): String = runCommand("git rev-parse --short HEAD") ?: "unknown"
 
+// Run through providers.exec: Gradle rejects processes started directly during configuration.
 fun runCommand(command: String): String? =
   try {
-    val parts = command.split(' ')
-    val process =
-      ProcessBuilder(parts)
-        .redirectErrorStream(true)
-        .start()
-
-    val output =
-      process.inputStream
-        .bufferedReader()
-        .readText()
+    val execution =
+      providers.exec {
+        commandLine(command.split(' '))
+        isIgnoreExitValue = true
+      }
+    if (execution.result.get().exitValue == 0) {
+      execution.standardOutput.asText
+        .get()
         .trim()
-
-    process.waitFor()
-    output.ifEmpty { null }
+        .ifEmpty { null }
+    } else {
+      null
+    }
   } catch (e: Exception) {
     null
   }

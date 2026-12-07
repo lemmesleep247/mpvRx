@@ -31,6 +31,7 @@ import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.DocumentsContract
 import android.provider.MediaStore
+import android.view.Choreographer
 import android.view.KeyEvent
 import android.view.View
 import android.view.WindowManager
@@ -47,6 +48,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.MonotonicFrameClock
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -164,6 +166,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import org.koin.android.ext.android.inject
@@ -172,6 +175,29 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import app.gyrolet.mpvrx.preferences.preference.collectAsState as collectPreferenceAsState
 import app.gyrolet.mpvrx.ui.components.AppToast as Toast
+
+/**
+ * Supplies Compose animations started from Activity lifecycle coroutines with a frame clock.
+ *
+ * lifecycleScope has a Main dispatcher but is not a composition scope, so Compose animation
+ * APIs that call withFrameNanos otherwise fail when predictive Back is cancelled.
+ */
+private object PlayerMonotonicFrameClock : MonotonicFrameClock {
+  override suspend fun <R> withFrameNanos(onFrame: (Long) -> R): R =
+    suspendCancellableCoroutine { continuation ->
+      val choreographer = Choreographer.getInstance()
+      val callback =
+        Choreographer.FrameCallback { frameTimeNanos ->
+          if (continuation.isActive) {
+            continuation.resumeWith(Result.success(onFrame(frameTimeNanos)))
+          }
+        }
+      choreographer.postFrameCallback(callback)
+      continuation.invokeOnCancellation {
+        choreographer.removeFrameCallback(callback)
+      }
+    }
+}
 
 /**
  * Main player activity that handles video playback using the MPV library.
@@ -997,8 +1023,10 @@ class PlayerActivity :
     lifecycleScope.launch {
       audioPreferences.audioOrientation.changes().drop(1).collect {
         if (isAudioLayoutShown() ||
-          (playerPreferences.orientation.get() == PlayerOrientation.Video &&
-            (viewModel.isAudioOnly.value || isCurrentMediaKnownAudio()))
+          (
+            playerPreferences.orientation.get() == PlayerOrientation.Video &&
+              (viewModel.isAudioOnly.value || isCurrentMediaKnownAudio())
+          )
         ) {
           setOrientation()
         }
@@ -1085,7 +1113,7 @@ class PlayerActivity :
           handleBackPress()
           if (sheetDrag != null && PlayerSheetTransitions.drag === sheetDrag) {
             predictivePlayerSheetRestoreJob =
-              lifecycleScope.launch {
+              lifecycleScope.launch(PlayerMonotonicFrameClock) {
                 if (pendingBackNavigationBackgroundTransition) delay(1_000L)
                 if (PlayerSheetTransitions.drag === sheetDrag) {
                   PlayerSheetTransitions.restoreDrag(sheetDrag, PlayerSheetTransitions.reducedMotion)
@@ -1169,7 +1197,7 @@ class PlayerActivity :
       predictivePlayerSheetDrag = null
       if (animate && !PlayerSheetTransitions.reducedMotion && ValueAnimator.areAnimatorsEnabled()) {
         predictivePlayerSheetRestoreJob =
-          lifecycleScope.launch {
+          lifecycleScope.launch(PlayerMonotonicFrameClock) {
             PlayerSheetTransitions.restoreDrag(active, reduceMotion = false)
           }
       } else {
@@ -1217,14 +1245,15 @@ class PlayerActivity :
     }
     if (viewModel.sheetShown.value != Sheets.None || viewModel.panelShown.value != Panels.None) return false
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-      runCatching {
-        setPictureInPictureParams(
-          android.app.PictureInPictureParams
-            .Builder()
-            .setAutoEnterEnabled(false)
-            .build(),
-        )
-      }
+      val _ =
+        runCatching {
+          setPictureInPictureParams(
+            android.app.PictureInPictureParams
+              .Builder()
+              .setAutoEnterEnabled(false)
+              .build(),
+          )
+        }
     }
     returnToBrowserAfterMinimize = true
     pendingBackNavigationBackgroundTransition = true
@@ -1298,14 +1327,15 @@ class PlayerActivity :
     lastExitBackPressAtMs = null
 
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-      runCatching {
-        setPictureInPictureParams(
-          android.app.PictureInPictureParams
-            .Builder()
-            .setAutoEnterEnabled(false)
-            .build(),
-        )
-      }
+      val _ =
+        runCatching {
+          setPictureInPictureParams(
+            android.app.PictureInPictureParams
+              .Builder()
+              .setAutoEnterEnabled(false)
+              .build(),
+          )
+        }
     }
 
     // Audio hands the live session to the mini player; a video with background playback on keeps
@@ -1846,7 +1876,10 @@ class PlayerActivity :
    */
   private fun isAudioLayoutShown(): Boolean =
     viewModel.playerPresentation.value
-      ?: when (PlaybackSession.queue.value.currentItem?.declaredMediaKind()) {
+      ?: when (
+        PlaybackSession.queue.value.currentItem
+          ?.declaredMediaKind()
+      ) {
         null -> isCurrentMediaKnownAudio()
         DeclaredPlaybackMediaKind.VIDEO -> false
         DeclaredPlaybackMediaKind.AUDIO -> true
@@ -2318,7 +2351,7 @@ class PlayerActivity :
     playbackDelayedForAudioFocus = false
     restoreDuckedAudioVolume()
     if (audioFocusRequestActive) {
-      audioFocusRequest?.let { req -> runCatching { audioManager.abandonAudioFocusRequest(req) } }
+      audioFocusRequest?.let { req -> val _ = runCatching { audioManager.abandonAudioFocusRequest(req) } }
     }
     audioFocusRequestActive = false
     holdsAudioFocus = false
@@ -2352,17 +2385,19 @@ class PlayerActivity :
 
   private fun cleanupReceivers() {
     if (noisyReceiverRegistered) {
-      runCatching {
-        unregisterReceiver(noisyReceiver)
-        noisyReceiverRegistered = false
-      }
+      val _ =
+        runCatching {
+          unregisterReceiver(noisyReceiver)
+          noisyReceiverRegistered = false
+        }
     }
 
     if (screenStateReceiverRegistered) {
-      runCatching {
-        unregisterReceiver(screenStateReceiver)
-        screenStateReceiverRegistered = false
-      }
+      val _ =
+        runCatching {
+          unregisterReceiver(screenStateReceiver)
+          screenStateReceiverRegistered = false
+        }
     }
   }
 
@@ -2585,7 +2620,9 @@ class PlayerActivity :
     if (viewModelHostAttached) viewModel.setAmbientLifecycleActive(false)
     if (!ownsPlaybackSession() || isChangingConfigurations) {
       cleanupReceivers()
-      if (::pipHelper.isInitialized) runCatching { pipHelper.onStop() }
+      if (::pipHelper.isInitialized) {
+        val _ = runCatching { pipHelper.onStop() }
+      }
       super.onStop()
       return
     }
@@ -3348,7 +3385,7 @@ class PlayerActivity :
     // SurfaceHolder and View callbacks stay on the main thread even though the native core was
     // prepared in parallel.
     player.attachSessionSurface()
-    runCatching { PlaybackSession.setThumbnailJavaVM(applicationContext) }
+    val _ = runCatching { PlaybackSession.setThumbnailJavaVM(applicationContext) }
     mpvInitialized = true
     Log.d(TAG, "MPV initialized")
 
@@ -4327,8 +4364,7 @@ class PlayerActivity :
     if (!requestAudioFocus()) PlaybackSession.setPropertyBoolean("pause", true)
   }
 
-  private fun isAudioPresentationActive(): Boolean =
-    viewModelHostAttached && viewModel.playerPresentation.value == true
+  private fun isAudioPresentationActive(): Boolean = viewModelHostAttached && viewModel.playerPresentation.value == true
 
   /** Audio, audiobooks, and videos in Video-to-Audio mode always keep playing in the background. */
   private fun isAudioBackgroundPlayback(): Boolean =
@@ -5775,12 +5811,13 @@ class PlayerActivity :
           }
 
           if (!isJellyfinLaunchSource(sourceIntent)) {
-            runCatching {
-              networkStreamEntryRepository.saveNormalEntry(
-                canonicalSourceUri = url,
-                fileName = betterFilename,
-              )
-            }
+            val _ =
+              runCatching {
+                networkStreamEntryRepository.saveNormalEntry(
+                  canonicalSourceUri = url,
+                  fileName = betterFilename,
+                )
+              }
           }
         }
       } catch (e: Exception) {
@@ -8062,7 +8099,9 @@ class PlayerActivity :
       ) {
         val binder = service as? MediaPlaybackService.MediaPlaybackBinder ?: return
         if (!serviceBound || !ownsPlaybackSession()) {
-          if (serviceBound) runCatching { unbindService(this) }
+          if (serviceBound) {
+            val _ = runCatching { unbindService(this) }
+          }
           serviceBound = false
           return
         }
@@ -8195,14 +8234,15 @@ class PlayerActivity :
   fun playInBackgroundOnce() {
     if (!mpvInitialized || !ownsPlaybackSession() || !isReady || isFinishing || isDestroyed) return
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-      runCatching {
-        setPictureInPictureParams(
-          android.app.PictureInPictureParams
-            .Builder()
-            .setAutoEnterEnabled(false)
-            .build(),
-        )
-      }
+      val _ =
+        runCatching {
+          setPictureInPictureParams(
+            android.app.PictureInPictureParams
+              .Builder()
+              .setAutoEnterEnabled(false)
+              .build(),
+          )
+        }
     }
     backgroundPlaybackOnce = true
     if (!moveTaskToBack(true)) {
@@ -8718,12 +8758,13 @@ class PlayerActivity :
       if (HttpUtils.isNetworkStream(uri) && !isJellyfinLaunchSource(intent)) {
         val streamTitle = videoTitle?.takeIf { !HttpUtils.isLikelyJunkTitle(it) } ?: resolvedName
         if (!HttpUtils.isLikelyJunkTitle(streamTitle)) {
-          runCatching {
-            networkStreamEntryRepository.saveNormalEntry(
-              canonicalSourceUri = uri.toString(),
-              fileName = streamTitle,
-            )
-          }
+          val _ =
+            runCatching {
+              networkStreamEntryRepository.saveNormalEntry(
+                canonicalSourceUri = uri.toString(),
+                fileName = streamTitle,
+              )
+            }
         }
       }
 

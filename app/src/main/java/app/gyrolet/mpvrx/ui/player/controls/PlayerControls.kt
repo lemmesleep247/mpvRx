@@ -336,13 +336,14 @@ internal fun AudioPlayerScreen(
       onOpenPanel = onOpenPanel,
       onSwitchToVideo = {
         if (inAppSheet != null && activity != null) {
-          val intent = Intent(activity, PlayerActivity::class.java).apply {
-            action = MediaPlaybackService.ACTION_OPEN_PLAYER
-            putExtra("is_audio", true)
-            putExtra("internal_launch", true)
-            putExtra(PlayerActivity.EXTRA_PLAYER_PRESENTATION_VIDEO, true)
-            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-          }
+          val intent =
+            Intent(activity, PlayerActivity::class.java).apply {
+              action = MediaPlaybackService.ACTION_OPEN_PLAYER
+              putExtra("is_audio", true)
+              putExtra("internal_launch", true)
+              putExtra(PlayerActivity.EXTRA_PLAYER_PRESENTATION_VIDEO, true)
+              flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            }
           activity.startActivity(intent)
         } else {
           viewModel.setAudioPlayerPresentation(false)
@@ -533,10 +534,9 @@ fun PlayerControls(
   // The bottom safe area is reserved whether or not the navigation bar is showing. Following its
   // visibility lifted the whole bottom cluster while Home or Recents revealed the bar and dropped
   // it again on return.
-  val navigationBarBottomInsetModifier =
-    Modifier.windowInsetsPadding(
-      WindowInsets.systemBarsIgnoringVisibility.union(WindowInsets.displayCutout).only(WindowInsetsSides.Bottom),
-    )
+  val bottomSafeAreaInsets =
+    WindowInsets.systemBarsIgnoringVisibility.union(WindowInsets.displayCutout).only(WindowInsetsSides.Bottom)
+  val navigationBarBottomInsetModifier = Modifier.windowInsetsPadding(bottomSafeAreaInsets)
   // mpv toggles `seeking` for every seek of a scrub, so only the seekbar that needs it reads it.
   val mpvSeekingState = PlaybackSession.propBoolean["seeking"].collectAsStateWithLifecycle()
   // mpv can remain "seeking" until its cache refills. Only active scrubbing suppresses the spinner;
@@ -808,7 +808,8 @@ fun PlayerControls(
   val videoOpenAnim by playerPreferences.videoOpenAnimation.collectAsState()
   val animSpeed by playerPreferences.animationSpeed.collectAsState()
   val controlsAnimStyle by playerPreferences.controlsAnimStyle.collectAsState()
-  val playbackReady = playbackSessionState.phase == PlaybackPhase.READY || playbackSessionState.phase == PlaybackPhase.BACKGROUND
+  val playbackReady =
+    playbackSessionState.phase == PlaybackPhase.READY || playbackSessionState.phase == PlaybackPhase.BACKGROUND
   val videoStarting =
     !defaultAudioPlayer &&
       (
@@ -818,9 +819,21 @@ fun PlayerControls(
       )
   // Keep the controls usable without animating layouts while the renderer is starting.
   val controlsStyle =
-    if (videoStarting || reduceMotion || AppMotion.shouldReduceMotion()) ControlsAnimationStyle.None else controlsAnimStyle
+    if (videoStarting ||
+      reduceMotion ||
+      AppMotion.shouldReduceMotion()
+    ) {
+      ControlsAnimationStyle.None
+    } else {
+      controlsAnimStyle
+    }
   val controlsMotion = remember(controlsStyle, animSpeed) { PlayerControlsMotion(controlsStyle, animSpeed) }
-  val videoOpenedAtMs = playbackSessionState.playbackStartedAtMs.takeIf { playbackReady && !videoStarting && !defaultAudioPlayer }
+  val videoOpenedAtMs =
+    playbackSessionState.playbackStartedAtMs.takeIf {
+      playbackReady &&
+        !videoStarting &&
+        !defaultAudioPlayer
+    }
 
   val transparentOverlay by animateFloatAsState(
     if (controlsShown && !areControlsLocked && !areSlidersShown) .8f else 0f,
@@ -1274,14 +1287,36 @@ fun PlayerControls(
 
               // The lowest visible surface rests on the bottom safe area, with no extra gap below it.
               // Its transparent glass shadow room may extend into the inset.
+              val lowestBand = bottomStack.firstOrNull { bandHeight(it) > 0.dp }
+              val topmostBand = bottomStack.lastOrNull { bandHeight(it) > 0.dp }
+              val restingEdge = -portraitInset(lowestBand)
+              // A thin or missing safe area (no navigation bar, or a hidden gesture bar that reports no
+              // height) left that surface on the screen edge. It keeps a minimum gap instead: the top
+              // bar's margin in landscape, so both edges match, and the section gap in portrait, where
+              // the top bar sits lower to clear the cutout.
+              val lowestBandShadowRoom =
+                when {
+                  isPortrait -> portraitInset(lowestBand)
+                  lowestBand == BottomSlot.Playback -> playbackShadowRoom
+                  else -> 0.dp
+                }
+              // The landscape seekbar centres its track and timers in its touch row, which already
+              // keeps them that far off the edge; lifting the row as well floated it above the top bar.
+              val lowestBandClearsEdge = !isPortrait && lowestBand == BottomSlot.Seekbar
+              val bottomSafeArea = with(density) { bottomSafeAreaInsets.getBottom(density).toDp() }
+              val minimumBottomGap = if (isPortrait) PortraitSectionGap else spacing.small
+              val visibleBottomGap = bottomSafeArea + restingEdge + lowestBandShadowRoom
               val clusterEdge =
-                if (isPortrait) {
-                  -portraitInset(bottomStack.firstOrNull { bandHeight(it) > 0.dp })
+                if (lowestBandClearsEdge) {
+                  restingEdge
                 } else {
-                  0.dp
+                  restingEdge + (minimumBottomGap - visibleBottomGap).coerceAtLeast(0.dp)
                 }
               val clusterGap = if (isPortrait) PortraitSectionGap else spacing.extraSmall
-              val customButtonsGap = spacing.smaller * 2
+              // Above a landscape seekbar the custom buttons keep the same gap as the buttons below it:
+              // the track sits mid-row, so the row's own room is already on both sides of it.
+              val customButtonsGap =
+                if (!isPortrait && topmostBand == BottomSlot.Seekbar) clusterGap else spacing.smaller * 2
               val bandCenters = HashMap<BottomSlot, Dp>()
               var nextBandBottom = clusterEdge
               var bottomClusterTop = clusterEdge

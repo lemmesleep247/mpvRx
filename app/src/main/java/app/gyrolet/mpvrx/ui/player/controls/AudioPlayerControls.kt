@@ -115,6 +115,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
@@ -148,6 +149,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.ColorUtils
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.palette.graphics.Palette
 import app.gyrolet.mpvrx.R
 import app.gyrolet.mpvrx.data.artwork.MotionArtworkQuery
@@ -218,6 +220,7 @@ import app.gyrolet.mpvrx.ui.player.visualizer.AudioSpectrumAnalyzer
 import app.gyrolet.mpvrx.ui.player.visualizer.BlobOverlay
 import app.gyrolet.mpvrx.ui.player.visualizer.CuboidOverlay
 import app.gyrolet.mpvrx.ui.player.visualizer.GalaxyOverlay
+import app.gyrolet.mpvrx.ui.player.visualizer.MpvPcmCapture
 import app.gyrolet.mpvrx.ui.player.visualizer.ParticleOverlay
 import app.gyrolet.mpvrx.ui.player.visualizer.VisualizerPalette
 import app.gyrolet.mpvrx.ui.player.visualizer.rememberAudioVisualizerFeatures
@@ -437,15 +440,18 @@ private object AudioPresentationMetadataCache {
           } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
           } catch (error: Exception) {
-            app.gyrolet.mpvrx.utils.logging.Log.w("AudioPresentation", "Could not read audio metadata", error)
+            app.gyrolet.mpvrx.utils.logging.Log
+              .w("AudioPresentation", "Could not read audio metadata", error)
             val fallbackArtwork =
-              (if (isLocalArtworkSource(pathOrUri) &&
-                generator != app.gyrolet.mpvrx.preferences.ThumbnailGenerator.MediaStore
-              ) {
-                repository.getArtwork(pathOrUri)
-              } else {
-                null
-              }) ?: explicitArtwork ?: if (cleanPath != null && !isNetworkStream) {
+              (
+                if (isLocalArtworkSource(pathOrUri) &&
+                  generator != app.gyrolet.mpvrx.preferences.ThumbnailGenerator.MediaStore
+                ) {
+                  repository.getArtwork(pathOrUri)
+                } else {
+                  null
+                }
+              ) ?: explicitArtwork ?: if (cleanPath != null && !isNetworkStream) {
                 EmbeddedArtworkResolver.decodeSidecar(cleanPath)
               } else {
                 null
@@ -464,7 +470,7 @@ private object AudioPresentationMetadataCache {
                 },
             )
           } finally {
-            runCatching { retriever?.release() }
+            val _ = runCatching { retriever?.release() }
           }
 
         synchronized(cache) { if (activeRevision == revision) cache.put(key, loaded) }
@@ -524,6 +530,43 @@ internal fun rememberAudioAlbumArt(
   pathOrUri: String?,
   artworkUri: String? = null,
 ): Bitmap? = rememberAudioPresentationMetadata(pathOrUri, artworkUri)?.artwork
+
+private val QueueRowArtworkSize = 44.dp
+
+/**
+ * Cover for an up-next row. Local tracks load at the row's size through the shared thumbnail
+ * cache: the now-playing loader decodes 960 px covers, about 16 times the memory a row needs,
+ * and a screenful of those pushed the music library's thumbnails out of that cache.
+ */
+@Composable
+private fun rememberQueueRowArtwork(
+  pathOrUri: String,
+  artworkUri: String,
+): Bitmap? {
+  if (!isLocalArtworkSource(pathOrUri)) return rememberAudioAlbumArt(pathOrUri, artworkUri)
+  val context = LocalContext.current
+  val repository = koinInject<app.gyrolet.mpvrx.domain.thumbnail.ThumbnailRepository>()
+  val revision by repository.cacheRevision.collectAsState()
+  val generator by koinInject<BrowserPreferences>().thumbnailGenerator.collectAsState()
+  val sizePx = with(LocalDensity.current) { QueueRowArtworkSize.roundToPx() }
+  val artwork by produceState<Bitmap?>(null, pathOrUri, artworkUri, sizePx, generator, revision) {
+    value = repository.getArtwork(pathOrUri, widthPx = sizePx)
+    // The now-playing loader's last resort: the item's own local cover. MediaStore album art is
+    // what the thumbnail already shows, and the row draws web covers itself.
+    val explicitCover =
+      artworkUri.takeIf {
+        value == null &&
+          it.isNotBlank() &&
+          !it.startsWith("http://", ignoreCase = true) &&
+          !it.startsWith("https://", ignoreCase = true) &&
+          Uri.parse(it).authority != android.provider.MediaStore.AUTHORITY
+      }
+    if (explicitCover != null) {
+      value = withContext(Dispatchers.IO) { EmbeddedArtworkResolver.decodeArtworkUri(context, explicitCover) }
+    }
+  }
+  return artwork
+}
 
 private fun contrastingVisualizerTone(
   colorArgb: Int,
@@ -738,6 +781,8 @@ private fun AudioSpectrumCaptureEffect(
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
   val analyzerActive = remember(features) { AtomicBoolean(false) }
+  // FongMi's mpv hands its decoded audio to the visualizers, which then need no microphone access.
+  val readsMpvAudio = MpvPcmCapture.isSupported
   var hasRecordPermission by remember(context) {
     mutableStateOf(
       ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
@@ -754,13 +799,13 @@ private fun AudioSpectrumCaptureEffect(
       PackageManager.PERMISSION_GRANTED
   }
 
-  // Opening the player never asks. Only turning the visualizer on asks, once per tap; without
-  // the permission the visualizer simply stays still.
+  // Opening the player never asks. Only turning the visualizer on asks, once per tap, and only when
+  // it records the output; without the permission the visualizer simply stays still.
   var visualizerWasOn by remember { mutableStateOf(visualizerOn) }
   LaunchedEffect(visualizerOn) {
     hasRecordPermission = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
       PackageManager.PERMISSION_GRANTED
-    if (visualizerOn && !visualizerWasOn && !hasRecordPermission) {
+    if (visualizerOn && !visualizerWasOn && !hasRecordPermission && !readsMpvAudio) {
       recordPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
     }
     visualizerWasOn = visualizerOn
@@ -785,7 +830,8 @@ private fun AudioSpectrumCaptureEffect(
   }
 
   DisposableEffect(enabled, hasRecordPermission, features, isLifecycleStarted) {
-    val analyzer = if (enabled && hasRecordPermission && isLifecycleStarted) AudioSpectrumAnalyzer(features) else null
+    val canCapture = readsMpvAudio || hasRecordPermission
+    val analyzer = if (enabled && canCapture && isLifecycleStarted) AudioSpectrumAnalyzer(features) else null
     val job =
       scope.launch(Dispatchers.Default) {
         while (isActive && analyzer != null) {
@@ -799,7 +845,7 @@ private fun AudioSpectrumCaptureEffect(
     onDispose {
       job.cancel()
       analyzerActive.set(false)
-      analyzer?.stop(resetFeatures = false)
+      analyzer?.close()
     }
   }
 }
@@ -896,17 +942,18 @@ private fun CoverArtCardImage(
 }
 
 private fun Modifier.artworkHeaderVignette(
-  surfaceColor: Color,
+  surfaceColor: () -> Color,
   height: Dp,
 ): Modifier =
   drawWithCache {
+    val color = surfaceColor()
     val shade =
       Brush.verticalGradient(
-        0f to surfaceColor.copy(alpha = 0.26f),
-        0.25f to surfaceColor.copy(alpha = 0.22f),
-        0.5f to surfaceColor.copy(alpha = 0.13f),
-        0.75f to surfaceColor.copy(alpha = 0.04f),
-        1f to surfaceColor.copy(alpha = 0f),
+        0f to color.copy(alpha = 0.26f),
+        0.25f to color.copy(alpha = 0.22f),
+        0.5f to color.copy(alpha = 0.13f),
+        0.75f to color.copy(alpha = 0.04f),
+        1f to color.copy(alpha = 0f),
         endY = height.toPx().coerceAtMost(size.height),
       )
     onDrawWithContent {
@@ -1281,12 +1328,15 @@ fun AudioPlayerControls(
   val visualizerFeatures = rememberAudioVisualizerFeatures(isPlaying, volumeScale)
 
   // Hardware buttons, Bluetooth devices and system panels can change STREAM_MUSIC without
-  // going through the player's volume callbacks. Keep the visualizer's gain synchronized.
-  LaunchedEffect(viewModel, isPlaying) {
-    viewModel.syncCurrentVolumeState()
-    while (isPlaying && isActive) {
-      kotlinx.coroutines.delay(200L)
+  // going through the player's volume callbacks. Keep the visualizer's gain synchronized while
+  // the player is on screen; nothing draws that gain during background playback.
+  LaunchedEffect(viewModel, isPlaying, lifecycleOwner) {
+    lifecycleOwner.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
       viewModel.syncCurrentVolumeState()
+      while (isPlaying && isActive) {
+        kotlinx.coroutines.delay(200L)
+        viewModel.syncCurrentVolumeState()
+      }
     }
   }
 
@@ -1631,16 +1681,20 @@ fun AudioPlayerControls(
       darkMode == DarkMode.Dark ||
       (darkMode == DarkMode.System && systemDark)
   val immersiveHeaderContentColor = if (useLightImmersiveHeaderContent) Color.White else Color.Black
-  val immersiveSurface by animateColorAsState(
-    targetValue =
-      if (showImmersiveArtwork) {
-        Color(ColorUtils.blendARGB(colorScheme.surface.toArgb(), artworkPalette.primary, 0.10f))
-      } else {
-        colorScheme.surface
-      },
-    animationSpec = tween(durationMillis = if (AppMotion.playerReducedMotion()) 0 else 380),
-    label = "immersive_artwork_surface",
-  )
+  val immersiveSurfaceTarget =
+    if (showImmersiveArtwork) {
+      Color(ColorUtils.blendARGB(colorScheme.surface.toArgb(), artworkPalette.primary, 0.10f))
+    } else {
+      colorScheme.surface
+    }
+  // Read only while drawing so the fade on each track change does not recompose the whole player.
+  val immersiveSurface =
+    animateColorAsState(
+      targetValue = immersiveSurfaceTarget,
+      animationSpec = tween(durationMillis = if (AppMotion.playerReducedMotion()) 0 else 380),
+      label = "immersive_artwork_surface",
+    )
+  val immersiveSurfaceColor = { immersiveSurface.value }
   val artworkRevision by koinInject<app.gyrolet.mpvrx.domain.thumbnail.ThumbnailRepository>()
     .cacheRevision
     .collectAsState()
@@ -1678,13 +1732,13 @@ fun AudioPlayerControls(
           Modifier.playerSheetAnchor(
             destination = PlayerSheetDestination.FULL,
             mediaId = currentItem?.stableId,
-            backgroundColor = immersiveSurface,
+            backgroundColor = immersiveSurfaceTarget,
           )
         } else {
           Modifier
         },
       ).then(modifier)
-      .background(immersiveSurface)
+      .drawBehind { drawRect(immersiveSurface.value) }
       .drawWithCache {
         if (ambientModeEnabled &&
           (animatedAmbientTop != Color.Transparent || animatedAmbientBottom != Color.Transparent)
@@ -1767,7 +1821,7 @@ fun AudioPlayerControls(
         Modifier
           .fillMaxWidth()
           .height(headerFadeHeight)
-          .artworkHeaderVignette(immersiveSurface, headerFadeHeight),
+          .artworkHeaderVignette(immersiveSurfaceColor, headerFadeHeight),
       )
     }
     BoxWithConstraints(
@@ -1967,7 +2021,17 @@ fun AudioPlayerControls(
           contentAlignment = Alignment.Center,
         ) {
           val containerWidthPx = constraints.maxWidth.toFloat()
-          val currentOffset = animatableOffsetX.value
+          // The drag offset moves every frame; composition only needs which neighbour is showing.
+          val swipeDirection by remember {
+            derivedStateOf {
+              val offset = animatableOffsetX.value
+              when {
+                offset > 0f -> 1
+                offset < 0f -> -1
+                else -> 0
+              }
+            }
+          }
 
           if (showInPlaceLyrics && !useDualPane) {
             app.gyrolet.mpvrx.ui.player.controls.components.LyricsView(
@@ -2104,13 +2168,13 @@ fun AudioPlayerControls(
                                     if (viewModel.hasPlaylistSupport()) {
                                       viewModel.playNext()
                                     } else {
-                                      runCatching { PlaybackSession.command("playlist-next") }
+                                      val _ = runCatching { PlaybackSession.command("playlist-next") }
                                     }
                                   } else {
                                     if (viewModel.hasPlaylistSupport()) {
                                       viewModel.playPrevious()
                                     } else {
-                                      runCatching { PlaybackSession.command("playlist-prev") }
+                                      val _ = runCatching { PlaybackSession.command("playlist-prev") }
                                     }
                                   }
                                   animatableOffsetX.animateTo(targetValue = 0f, animationSpec = swipeAnimationSpec)
@@ -2151,13 +2215,13 @@ fun AudioPlayerControls(
                       },
                   contentAlignment = Alignment.Center,
                 ) {
-                  // 1. Previous Cover Art Card (Visible when dragging right -> currentOffset > 0)
-                  if (!showImmersiveArtwork && currentOffset > 0f) {
+                  // 1. Previous Cover Art Card (Visible when dragging right -> swipeDirection > 0)
+                  if (!showImmersiveArtwork && swipeDirection > 0) {
                     Surface(
                       modifier =
                         Modifier
                           .then(coverSize)
-                          .offset { IntOffset((-stride + currentOffset).roundToInt(), 0) }
+                          .offset { IntOffset((-stride + animatableOffsetX.value).roundToInt(), 0) }
                           .clip(coverShape),
                       shape = coverShape,
                       color = Color.Transparent,
@@ -2169,18 +2233,18 @@ fun AudioPlayerControls(
                             it.isNotBlank() && !isLocalArtworkSource(prevItem.originalUri)
                           },
                         contentScale = if (isAudiobook) ContentScale.Fit else ContentScale.Crop,
-                        modifier = Modifier.artworkHeaderVignette(immersiveSurface, 120.dp),
+                        modifier = Modifier.artworkHeaderVignette(immersiveSurfaceColor, 120.dp),
                       )
                     }
                   }
 
-                  // 2. Next Cover Art Card (Visible when dragging left -> currentOffset < 0)
-                  if (!showImmersiveArtwork && currentOffset < 0f) {
+                  // 2. Next Cover Art Card (Visible when dragging left -> swipeDirection < 0)
+                  if (!showImmersiveArtwork && swipeDirection < 0) {
                     Surface(
                       modifier =
                         Modifier
                           .then(coverSize)
-                          .offset { IntOffset((stride + currentOffset).roundToInt(), 0) }
+                          .offset { IntOffset((stride + animatableOffsetX.value).roundToInt(), 0) }
                           .clip(coverShape),
                       shape = coverShape,
                       color = Color.Transparent,
@@ -2192,7 +2256,7 @@ fun AudioPlayerControls(
                             it.isNotBlank() && !isLocalArtworkSource(nextItem.originalUri)
                           },
                         contentScale = if (isAudiobook) ContentScale.Fit else ContentScale.Crop,
-                        modifier = Modifier.artworkHeaderVignette(immersiveSurface, 120.dp),
+                        modifier = Modifier.artworkHeaderVignette(immersiveSurfaceColor, 120.dp),
                       )
                     }
                   }
@@ -2202,7 +2266,7 @@ fun AudioPlayerControls(
                     modifier =
                       Modifier
                         .then(coverSize)
-                        .offset { IntOffset(currentOffset.roundToInt(), 0) }
+                        .offset { IntOffset(animatableOffsetX.value.roundToInt(), 0) }
                         .clip(coverShape),
                     shape = coverShape,
                     color = Color.Transparent,
@@ -2227,7 +2291,7 @@ fun AudioPlayerControls(
                             motionQuery?.takeIf {
                               activeCoverOverride == null && !showVisualizer && !showInPlaceLyrics
                             },
-                          modifier = Modifier.artworkHeaderVignette(immersiveSurface, 120.dp),
+                          modifier = Modifier.artworkHeaderVignette(immersiveSurfaceColor, 120.dp),
                         )
                       }
 
@@ -2626,15 +2690,17 @@ fun AudioPlayerControls(
         val activeLyrics = lyricsState.lyrics
         val syncedLines = activeLyrics?.synced
         val activeIndex = lyricsState.activeLineIndex
-        val precisePosition by viewModel.precisePosition.collectAsStateWithLifecycle()
+        val precisePosition = viewModel.precisePosition.collectAsStateWithLifecycle()
         val paused by PlaybackSession.propBoolean["pause"].collectAsState()
         val playbackSpeed by PlaybackSession.propFloat["speed"].collectAsState()
 
-        val currentPosMs =
-          remember(precisePosition, lyricsState.syncOffsetMs) {
-            (precisePosition * 1000).toLong() + lyricsState.syncOffsetMs
-          }
-        val smoothPositionMs = rememberSmoothedPositionMs(currentPosMs, paused == false, playbackSpeed ?: 1f)
+        val syncOffsetMs = lyricsState.syncOffsetMs
+        val smoothPositionMs =
+          rememberSmoothedPositionMs(
+            rawPositionMs = { (precisePosition.value * 1000).toLong() + syncOffsetMs },
+            isPlaying = paused == false,
+            speed = playbackSpeed ?: 1f,
+          )
 
         val currentLine = syncedLines?.getOrNull(activeIndex)
         val hasSyncedLyrics = !syncedLines.isNullOrEmpty()
@@ -3767,18 +3833,19 @@ private fun UpNextPlaylistContent(
 
   if (playbackState.currentItem?.audiobook != null) {
     val chapters by viewModel.playbackChapters.collectAsStateWithLifecycle()
-    val filePosition by viewModel.precisePosition.collectAsStateWithLifecycle()
+    val filePosition = viewModel.precisePosition.collectAsStateWithLifecycle()
     val activeBook by app.gyrolet.mpvrx.ui.player.AudiobookPlayback.book
       .collectAsStateWithLifecycle()
     val currentItem = playbackState.currentItem
     val audiobook = activeBook?.takeIf { it.book.id == currentItem?.audiobook?.bookId }
-    val currentChapterIndex by remember(currentItem?.audiobook, chapters, audiobook?.tracks, filePosition) {
+    val currentChapterIndex by remember(currentItem?.audiobook, chapters, audiobook?.tracks) {
       derivedStateOf {
+        val positionSeconds = filePosition.value
         val seconds =
           currentItem?.audiobook?.let { info ->
-            audiobook?.positionInBook(info.trackId, (filePosition * 1000).toLong())?.div(1000f)
+            audiobook?.positionInBook(info.trackId, (positionSeconds * 1000).toLong())?.div(1000f)
           }
-            ?: filePosition
+            ?: positionSeconds
         chapters.indexOfLast { it.start <= seconds }
       }
     }
@@ -4036,7 +4103,7 @@ private fun UpNextPlaylistItemRow(
     }
 
   val itemCoverArt =
-    rememberAudioAlbumArt(
+    rememberQueueRowArtwork(
       pathOrUri = item.path.ifBlank { item.uri.toString() },
       artworkUri = item.tvgLogo,
     )
@@ -4084,7 +4151,7 @@ private fun UpNextPlaylistItemRow(
       }
 
       Surface(
-        modifier = Modifier.size(44.dp),
+        modifier = Modifier.size(QueueRowArtworkSize),
         shape = RoundedCornerShape(10.dp),
         color = if (isPlaying) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
       ) {

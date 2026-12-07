@@ -194,7 +194,13 @@ internal fun ScreenNavDisplay(
         // instead of fading through, even when it is transparent for wallpaper.
         slidesPages && targetState.isOpaqueRoot ->
           forwardNavigationTransition(BackAnimationStyle.Peek, direction = 1, speed)
-        wallpaperNeedsFadeThrough && !bothOpaque -> fadeThroughTransition(forward = true, speed, direction, slide = slidesPages)
+        wallpaperNeedsFadeThrough && !bothOpaque ->
+          fadeThroughTransition(
+            forward = true,
+            speed,
+            direction,
+            slide = slidesPages,
+          )
         reduceMotion -> softFadeTransition(speed)
         else -> forwardNavigationTransition(style, direction, speed)
       }
@@ -264,8 +270,16 @@ internal fun ScreenNavDisplay(
           }
         }
         val previewed = backPreview.previewed
+        // A held back gesture defers the pop: both pages keep their enter/exit states and the
+        // gesture's target is exposed as pendingTargetState from the gesture's first composition.
+        // [previewed] is only published by the effect above, one frame later; that first frame drew
+        // the leaving page without its backing, so the page beneath flashed through it.
+        val backGestureHeld = enterExit.pendingTargetState != null
         val transitionInProgress =
-          previewed != null || enterExit.isRunning || enterExit.currentState != enterExit.targetState
+          previewed != null ||
+            backGestureHeld ||
+            enterExit.isRunning ||
+            enterExit.currentState != enterExit.targetState
         val wallpaperBacking =
           if (backsMovingPages && !entryOpaque && transitionInProgress) {
             Modifier.drawBehind { PlayerSheetTransitions.drawAppWallpaper(this, view, surfaceBackground) }
@@ -274,7 +288,14 @@ internal fun ScreenNavDisplay(
           }
         // The screen Back is taking away, from the first frame of a gesture until it has left.
         val leaving =
-          route !in backStack || (route == backStack.lastOrNull() && previewed != null && previewed != route)
+          route !in backStack ||
+            (
+              route == backStack.lastOrNull() &&
+                (
+                  (previewed != null && previewed != route) ||
+                    enterExit.pendingTargetState == EnterExitState.PostExit
+                )
+            )
         val liftsOff =
           leaving && !reduceMotion && style == BackAnimationStyle.Expressive && (entryOpaque || !wallpaperActive)
         val cardFraction by animateFloatAsState(
@@ -345,7 +366,8 @@ private fun fadeThroughTransition(
   val duration = navigationDurationMillis(speed)
   val exitDuration = (duration * 0.30f).roundToInt().coerceAtLeast(1)
   val enterDuration = (duration - exitDuration).coerceAtLeast(1)
-  val enterSpec = tween<Float>(durationMillis = enterDuration, delayMillis = exitDuration, easing = NavigationEnterEasing)
+  val enterSpec =
+    tween<Float>(durationMillis = enterDuration, delayMillis = exitDuration, easing = NavigationEnterEasing)
   val enter = fadeIn(enterSpec)
   val exit = fadeOut(tween(durationMillis = exitDuration, easing = NavigationExitEasing))
   if (!slide) return enter togetherWith exit

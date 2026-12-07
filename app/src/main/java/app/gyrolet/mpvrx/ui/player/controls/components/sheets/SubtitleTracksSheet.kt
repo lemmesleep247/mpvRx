@@ -349,7 +349,7 @@ fun SubtitlesSheet(
   ) {
     LazyColumn(
       modifier = modifier.fillMaxWidth(),
-      contentPadding = PaddingValues(bottom = 8.dp),
+      contentPadding = PaddingValues(vertical = 8.dp),
     ) {
       item(key = "subtitle_actions") {
         AddTrackRow(
@@ -678,7 +678,12 @@ fun SubtitleTrackRow(
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
           Text(
             text = getTrackTitle(track),
-            style = if (isSelected) MaterialTheme.typography.bodyLargeEmphasized else MaterialTheme.typography.bodyLarge,
+            style =
+              if (isSelected) {
+                MaterialTheme.typography.bodyLargeEmphasized
+              } else {
+                MaterialTheme.typography.bodyLarge
+              },
             color =
               if (isSelected) {
                 MaterialTheme.colorScheme.onSecondaryContainer

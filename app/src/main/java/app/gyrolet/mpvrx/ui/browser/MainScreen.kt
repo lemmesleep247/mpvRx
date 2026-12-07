@@ -34,7 +34,6 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.displayCutout
@@ -51,7 +50,6 @@ import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.windowInsetsBottomHeight
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
@@ -67,6 +65,7 @@ import androidx.compose.material3.NavigationBarDefaults
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.contentColorFor
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -119,7 +118,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.gyrolet.mpvrx.R
@@ -154,6 +155,7 @@ import app.gyrolet.mpvrx.ui.tv.TvFocusMemory
 import app.gyrolet.mpvrx.ui.tv.TvSafeArea
 import app.gyrolet.mpvrx.ui.tv.tryRequestFocus
 import app.gyrolet.mpvrx.ui.utils.LocalBackStack
+import app.gyrolet.mpvrx.ui.utils.NavigationPageRetention
 import app.gyrolet.mpvrx.ui.utils.NavigationPager
 import app.gyrolet.mpvrx.ui.utils.NavigationPredictiveBackHandler
 import app.gyrolet.mpvrx.ui.utils.WindowBounds
@@ -181,7 +183,10 @@ import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import org.koin.compose.koinInject
@@ -366,20 +371,44 @@ object MainScreen : Screen, TvEdgeToEdgeScreen {
     var tabJumpDirection by remember { mutableIntStateOf(1) }
     val readingDirection = if (LocalLayoutDirection.current == LayoutDirection.Ltr) 1 else -1
     var isDirectTabJumpInProgress by remember { mutableStateOf(false) }
+    // The tab a navigation-bar tap is heading to, shown as selected before the pager gets there.
+    var pendingTab by remember { mutableStateOf<MainTab?>(null) }
 
-    // Adjacent tabs are pre-composed for instant swipes, but not during startup: composing Music
-    // beside Home doubled first-frame work and started its library scan and cover decoding while
-    // Home was being scrolled. Pre-compose once the lists have been idle for a moment.
-    var adjacentTabsWarm by rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(Unit) {
-      if (adjacentTabsWarm) return@LaunchedEffect
-      delay(ADJACENT_TAB_WARMUP_DELAY_MS)
-      while (true) {
-        val idleFor = android.os.SystemClock.uptimeMillis() - NavigationBarState.lastContentScrollUptimeMs
-        if (idleFor >= ADJACENT_TAB_IDLE_MS) break
-        delay(ADJACENT_TAB_IDLE_MS - idleFor)
+    // Tabs stay composed once they have been shown, so returning to one never rebuilds it.
+    val pageRetention = remember(visibleTabs) { NavigationPageRetention() }
+    // Neighbouring tabs are composed ahead of a swipe, but only while the user is idle: composing
+    // them in the same frame as a swipe or tab change stalled it on slower devices. Startup waits
+    // longer, because composing Music beside Home doubled first-frame work and started its library
+    // scan and cover decoding while Home was being scrolled.
+    var startupTabWarmupDone by rememberSaveable { mutableStateOf(false) }
+    var composeNeighbourTabs by remember { mutableStateOf(false) }
+    LaunchedEffect(pagerState, pageRetention, isTelevision) {
+      if (isTelevision) return@LaunchedEffect
+      if (!startupTabWarmupDone) {
+        delay(ADJACENT_TAB_WARMUP_DELAY_MS)
+        startupTabWarmupDone = true
       }
-      adjacentTabsWarm = true
+      snapshotFlow { pagerState.settledPage }.collectLatest { page ->
+        val neighbours = listOf(page - 1, page + 1).mapNotNull { visibleTabs.getOrNull(it)?.name }
+        delay(ADJACENT_TAB_IDLE_MS)
+        while (!neighbours.all(pageRetention::isRetained)) {
+          while (true) {
+            tabNavigationJob?.join()
+            snapshotFlow { pagerState.isScrollInProgress }.first { !it }
+            val idleFor = android.os.SystemClock.uptimeMillis() - NavigationBarState.lastContentScrollUptimeMs
+            if (idleFor >= ADJACENT_TAB_IDLE_MS && tabNavigationJob?.isActive != true) break
+            delay((ADJACENT_TAB_IDLE_MS - idleFor).coerceAtLeast(1L))
+          }
+          composeNeighbourTabs = true
+          try {
+            // Composed tabs pin themselves; after that the pager window can shrink back. A tab
+            // change clears the flag first, and the neighbours are then retried once idle again.
+            snapshotFlow { !composeNeighbourTabs || neighbours.all(pageRetention::isRetained) }.first { it }
+          } finally {
+            composeNeighbourTabs = false
+          }
+        }
+      }
     }
 
     LaunchedEffect(pagerState, visibleTabs) {
@@ -404,6 +433,10 @@ object MainScreen : Screen, TvEdgeToEdgeScreen {
       snapshotFlow { pagerState.settledPage }
         .collect { page ->
           visibleTabs.getOrNull(page)?.let { settledTab ->
+            // Returning from a child route can recompose Music without switching main tabs.
+            if (settledTab == MainTab.MUSIC && persistentSelectedTab != settledTab) {
+              musicLibraryViewModel.setTab(localMusicTabs.firstOrNull() ?: MusicTab.SONGS)
+            }
             persistentSelectedTab = settledTab
             if (settledTab != MainTab.HOME) {
               NavigationBarState.isDualPaneFolderSelected = false
@@ -414,12 +447,8 @@ object MainScreen : Screen, TvEdgeToEdgeScreen {
 
     val targetPage = pagerState.targetPage.coerceIn(0, (visibleTabs.size - 1).coerceAtLeast(0))
     val selectedTab = visibleTabs.getOrNull(targetPage) ?: visibleTabs.firstOrNull() ?: MainTab.HOME
-
-    LaunchedEffect(persistentSelectedTab) {
-      if (persistentSelectedTab == MainTab.MUSIC) {
-        musicLibraryViewModel.setTab(localMusicTabs.firstOrNull() ?: MusicTab.SONGS)
-      }
-    }
+    // Navigation bars highlight a tapped tab at once; layout still follows the pager.
+    val navigationSelectedTab = pendingTab?.takeIf { it in visibleTabs } ?: selectedTab
 
     val onTabSelected: (MainScreen.MainTab) -> Unit = { tab ->
       val targetIndex = visibleTabs.indexOf(tab)
@@ -428,7 +457,13 @@ object MainScreen : Screen, TvEdgeToEdgeScreen {
           pagerState.settledPage == targetIndex &&
           !pagerState.isScrollInProgress &&
           pagerState.currentPageOffsetFraction == 0f
-      if (targetIndex >= 0 && !isAlreadySettled) {
+      if (isAlreadySettled) {
+        // Tapping the shown tab again abandons a tab change that has not moved the pager yet.
+        tabNavigationJob?.cancel()
+      } else if (targetIndex >= 0) {
+        pendingTab = tab
+        // Only the destination is composed during the change; its neighbours wait until idle.
+        composeNeighbourTabs = false
         // Bottom-nav taps are destination changes, not a request to visibly traverse every
         // intermediate tab. Keep the native pager animation for adjacent destinations, but
         // fade through long jumps so heavyweight Music/Network pages are never animated across.
@@ -436,61 +471,73 @@ object MainScreen : Screen, TvEdgeToEdgeScreen {
         previousJob?.cancel()
         tabNavigationJob =
           coroutineScope.launch {
-            previousJob?.join()
+            try {
+              previousJob?.join()
 
-            val currentIndex = pagerState.currentPage.coerceIn(0, (visibleTabs.size - 1).coerceAtLeast(0))
-            val isLongJump = abs(targetIndex - currentIndex) > 1
+              val currentIndex = pagerState.currentPage.coerceIn(0, (visibleTabs.size - 1).coerceAtLeast(0))
+              val isLongJump = abs(targetIndex - currentIndex) > 1
 
-            tabContentAlpha.stop()
-            tabContentAlpha.snapTo(1f)
+              tabContentAlpha.stop()
+              tabContentAlpha.snapTo(1f)
 
-            if (reduceMotion) {
-              isDirectTabJumpInProgress = true
-              try {
-                pagerState.scrollToPage(targetIndex)
-              } finally {
-                tabContentAlpha.snapTo(1f)
-                isDirectTabJumpInProgress = false
-              }
-            } else if (!isLongJump) {
-              pagerState.animateScrollToPage(
-                page = targetIndex,
-                animationSpec = navigationTabAnimationSpec(navStyle, animSpeed),
-              )
-            } else {
-              isDirectTabJumpInProgress = true
-              tabJumpDirection =
-                when {
-                  tab == MainTab.HOME && tabBackPreview.value > 0f -> tabBackDirection
-                  targetIndex > currentIndex -> -readingDirection
-                  else -> readingDirection
+              if (reduceMotion) {
+                isDirectTabJumpInProgress = true
+                try {
+                  pagerState.scrollToPage(targetIndex)
+                } finally {
+                  tabContentAlpha.snapTo(1f)
+                  isDirectTabJumpInProgress = false
                 }
-              try {
-                // Fade the current destination out first. The actual pager jump happens while
-                // content is hidden, then the destination fades in after it has been composed.
-                tabContentAlpha.animateTo(
-                  targetValue = 0f,
-                  animationSpec =
-                    tween(
-                      durationMillis = navigationDurationMillis(animSpeed, 85),
-                      easing = FastOutSlowInEasing,
-                    ),
+              } else if (!isLongJump) {
+                pagerState.animateScrollToPage(
+                  page = targetIndex,
+                  animationSpec = navigationTabAnimationSpec(navStyle, animSpeed),
                 )
-                pagerState.scrollToPage(targetIndex)
-                tabJumpDirection = -tabJumpDirection
-                withFrameNanos { }
-                tabContentAlpha.animateTo(
-                  targetValue = 1f,
-                  animationSpec =
-                    tween(
-                      durationMillis = navigationDurationMillis(animSpeed, 145),
-                      easing = FastOutSlowInEasing,
-                    ),
-                )
-              } finally {
-                tabContentAlpha.snapTo(1f)
-                isDirectTabJumpInProgress = false
+              } else {
+                isDirectTabJumpInProgress = true
+                tabJumpDirection =
+                  when {
+                    tab == MainTab.HOME && tabBackPreview.value > 0f -> tabBackDirection
+                    targetIndex > currentIndex -> -readingDirection
+                    else -> readingDirection
+                  }
+                try {
+                  if (pageRetention.isRetained(tab.name)) {
+                    // Fade the current destination out first. The pager jump happens while
+                    // content is hidden, then the already composed destination fades in.
+                    tabContentAlpha.animateTo(
+                      targetValue = 0f,
+                      animationSpec =
+                        tween(
+                          durationMillis = navigationDurationMillis(animSpeed, 85),
+                          easing = FastOutSlowInEasing,
+                        ),
+                    )
+                  } else {
+                    // A tab that was never composed is built during the jump. Fading out first
+                    // only delayed that and then left a blank screen while it was built, so jump
+                    // right after the frame that shows the new selection.
+                    withFrameNanos { }
+                    tabContentAlpha.snapTo(0f)
+                  }
+                  pagerState.scrollToPage(targetIndex)
+                  tabJumpDirection = -tabJumpDirection
+                  withFrameNanos { }
+                  tabContentAlpha.animateTo(
+                    targetValue = 1f,
+                    animationSpec =
+                      tween(
+                        durationMillis = navigationDurationMillis(animSpeed, 145),
+                        easing = FastOutSlowInEasing,
+                      ),
+                  )
+                } finally {
+                  tabContentAlpha.snapTo(1f)
+                  isDirectTabJumpInProgress = false
+                }
               }
+            } finally {
+              if (tabNavigationJob === coroutineContext.job) pendingTab = null
             }
           }
       }
@@ -501,6 +548,7 @@ object MainScreen : Screen, TvEdgeToEdgeScreen {
         pagerState.settledPage != 0 || pagerState.currentPage != 0 || pagerState.isScrollInProgress
       }
     }
+
     fun settleTabBack() {
       coroutineScope.launch {
         tabBackPreview.animateTo(0f, spring(dampingRatio = 1f, stiffness = Spring.StiffnessMediumLow))
@@ -524,7 +572,7 @@ object MainScreen : Screen, TvEdgeToEdgeScreen {
     // TV: Back from page content first moves focus to the side rail (NuvioTV behaviour); once the
     // rail owns focus, Back falls through to the return-home handler above and then exits.
     BackHandler(enabled = showTvRail && backStack.lastOrNull() == MainScreen && !isTvRailFocused) {
-      runCatching { tvRailFocusRequester.requestFocus() }
+      val _ = runCatching { tvRailFocusRequester.requestFocus() }
     }
     val onTvTabSelected: (MainTab) -> Unit = { tab ->
       onTabSelected(tab)
@@ -548,7 +596,9 @@ object MainScreen : Screen, TvEdgeToEdgeScreen {
         .drop(1)
         .collect {
           withFrameNanos { }
-          if (!isTvScreenFocused && !isTvRailFocused && backStack.lastOrNull() == MainScreen) focusTvContent()
+          if (!isTvScreenFocused && !isTvRailFocused && backStack.lastOrNull() == MainScreen) {
+            val _ = focusTvContent()
+          }
         }
     }
 
@@ -559,14 +609,14 @@ object MainScreen : Screen, TvEdgeToEdgeScreen {
       if (legacyNavigationBar) {
         LegacyMaterialNavigationBar(
           visibleTabs = navigationTabs,
-          selectedTab = selectedTab,
+          selectedTab = navigationSelectedTab,
           onTabSelected = onTabSelected,
           modifier = modifier,
         )
       } else {
         ExpressivePillNavigationBar(
           visibleTabs = navigationTabs,
-          selectedTab = selectedTab,
+          selectedTab = navigationSelectedTab,
           onTabSelected = onTabSelected,
           pagerState = pagerState,
           hazeBackdrop = navigationBackdrop,
@@ -692,8 +742,7 @@ object MainScreen : Screen, TvEdgeToEdgeScreen {
                         clip = true
                       }
                     }
-                  }
-                  .nestedScroll(NavigationBarState.navScrollConnection)
+                  }.nestedScroll(NavigationBarState.navScrollConnection)
                   .then(if (liquidGlassEnabled) Modifier.layerBackdrop(liquidLayerBackdrop) else Modifier)
                   .then(
                     if (!legacyNavigationBar && (!liquidGlassEnabled || progressiveNavigationBlur)) {
@@ -703,10 +752,11 @@ object MainScreen : Screen, TvEdgeToEdgeScreen {
                     },
                   ),
               key = { page -> visibleTabs.getOrNull(page)?.name ?: "removed-tab-$page" },
-              beyondViewportPageCount = if (adjacentTabsWarm) 1 else 0,
+              beyondViewportPageCount = if (composeNeighbourTabs) 1 else 0,
               userScrollEnabled = !isTelevision && !isPermissionDenied && !isDirectTabJumpInProgress,
               isMainNavigation = true,
               activePageFocusRequester = tvContentFocusRequester.takeIf { isTelevision },
+              retention = pageRetention,
             ) { page ->
               val tab = visibleTabs.getOrNull(page) ?: return@NavigationPager
               when (tab) {
@@ -914,7 +964,7 @@ object MainScreen : Screen, TvEdgeToEdgeScreen {
         if (showTvRail) {
           TvSideNavigation(
             tabs = visibleTabs,
-            selectedTab = selectedTab,
+            selectedTab = navigationSelectedTab,
             onTabSelected = onTvTabSelected,
             onOpenSettings = { backStack.navigateTo(app.gyrolet.mpvrx.ui.preferences.PreferencesScreen) },
             selectedItemFocusRequester = tvRailFocusRequester,
@@ -947,22 +997,6 @@ object MainScreen : Screen, TvEdgeToEdgeScreen {
                 .align(Alignment.BottomStart),
           ) {
             Box(Modifier.fillMaxWidth()) {
-              // The safe drawing area without the keyboard: the legacy bar leaves while the
-              // keyboard is open, so it stays at the bottom edge instead of rising with it.
-              val legacyBarInsets = WindowInsets.systemBars.union(WindowInsets.displayCutout)
-              // The legacy bar is edge-to-edge, but its controls must stay above the system
-              // navigation area. Paint that bottom inset with the same surface as the bar
-              // so content cannot peek through below it (gesture and 3-button modes).
-              if (legacyNavigationBar) {
-                Spacer(
-                  modifier =
-                    Modifier
-                      .align(Alignment.BottomCenter)
-                      .fillMaxWidth()
-                      .windowInsetsBottomHeight(legacyBarInsets)
-                      .background(NavigationBarDefaults.containerColor),
-                )
-              }
               Box(Modifier.matchParentSize()) {
                 // Haze only runs while its navigation surface is visible.
                 if (progressiveNavigationBlur && !legacyNavigationBar) {
@@ -981,8 +1015,11 @@ object MainScreen : Screen, TvEdgeToEdgeScreen {
                   Modifier
                     .fillMaxWidth()
                     .windowInsetsPadding(
-                      (if (legacyNavigationBar) legacyBarInsets else WindowInsets.safeDrawing)
-                        .only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom),
+                      if (legacyNavigationBar) {
+                        WindowInsets(0)
+                      } else {
+                        WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)
+                      },
                     ).padding(
                       top = 24.dp,
                       bottom = if (legacyNavigationBar) 0.dp else NavigationBarState.floatingBarSpacing,
@@ -991,7 +1028,7 @@ object MainScreen : Screen, TvEdgeToEdgeScreen {
                 if (legacyNavigationBar) {
                   LegacyMaterialNavigationBar(
                     visibleTabs = navigationTabs,
-                    selectedTab = selectedTab,
+                    selectedTab = navigationSelectedTab,
                     onTabSelected = onTabSelected,
                     modifier = Modifier.fillMaxWidth(),
                   )
@@ -1047,7 +1084,7 @@ object MainScreen : Screen, TvEdgeToEdgeScreen {
 
                   ExpressivePillNavigationBar(
                     visibleTabs = navigationTabs,
-                    selectedTab = selectedTab,
+                    selectedTab = navigationSelectedTab,
                     onTabSelected = onTabSelected,
                     pagerState = pagerState,
                     hazeBackdrop = navigationBackdrop,
@@ -1146,20 +1183,27 @@ internal fun ExpressivePillNavigationBar(
     label = "navigation_labels",
   )
   val dockProgress = NavigationBarState.dockProgress
-  val standaloneCorner = (48.dp + labelHeight * labelFraction) / 2f
-  val joiningCorner = standaloneCorner * (1f - dockProgress) + NavigationBarState.connectedDockCorner * dockProgress
-  val outsideCorner = standaloneCorner * (1f - dockProgress) + 20.dp * dockProgress
+  // Labels animate on every scroll reversal, so their fraction is read while measuring and drawing.
+  // The shape needs it only part way through docking, which keeps scrolling from recomposing the bar.
   val navigationShape =
-    if (dockProgress <= 0f) {
-      CircleShape
-    } else {
-      RoundedCornerShape(
-        topStart = joiningCorner,
-        topEnd = joiningCorner,
-        bottomEnd = outsideCorner,
-        bottomStart = outsideCorner,
-      )
-    }
+    remember(labelHeight) {
+      derivedStateOf {
+        val dock = NavigationBarState.dockProgress
+        if (dock <= 0f) {
+          CircleShape
+        } else {
+          val standaloneCorner = (48.dp + labelHeight * labelFraction) / 2f
+          val joiningCorner = standaloneCorner * (1f - dock) + NavigationBarState.connectedDockCorner * dock
+          val outsideCorner = standaloneCorner * (1f - dock) + 20.dp * dock
+          RoundedCornerShape(
+            topStart = joiningCorner,
+            topEnd = joiningCorner,
+            bottomEnd = outsideCorner,
+            bottomStart = outsideCorner,
+          )
+        }
+      }
+    }.value
   LaunchedEffect(selectedTab) { NavigationBarState.expandNavLabels() }
   LaunchedEffect(selectedIndex, motion, reducedMotion) {
     if (reducedMotion) motion.snapTo(visualIndex(selectedIndex)) else motion.select(visualIndex(selectedIndex))
@@ -1211,7 +1255,7 @@ internal fun ExpressivePillNavigationBar(
                 MainTabIcon(tab, contentColor, null, iconSize)
               }
               Box(
-                Modifier.height(labelHeight * labelFraction).fillMaxWidth().clipToBounds().graphicsLayer {
+                Modifier.animatedHeight { labelHeight * labelFraction }.fillMaxWidth().clipToBounds().graphicsLayer {
                   alpha =
                     labelFraction
                 },
@@ -1238,7 +1282,7 @@ internal fun ExpressivePillNavigationBar(
     modifier
       .widthIn(max = NavigationBarState.navigationPillMaxWidth)
       .fillMaxWidth()
-      .height(48.dp + labelHeight * labelFraction)
+      .animatedHeight { 48.dp + labelHeight * labelFraction }
       .onSizeChanged { motion.resize(it.width / density.density, it.height / density.density) }
       .onGloballyPositioned { coordinates ->
         // The outer layout fills the screen; measure the real pill for mini-player clearance.
@@ -1423,6 +1467,14 @@ internal fun ExpressivePillNavigationBar(
   }
 }
 
+/** An exact height that may change every frame: [height] is read while measuring, not composing. */
+private fun Modifier.animatedHeight(height: () -> Dp): Modifier =
+  layout { measurable, constraints ->
+    val heightPx = constraints.constrainHeight(height().roundToPx())
+    val placeable = measurable.measure(constraints.copy(minHeight = heightPx, maxHeight = heightPx))
+    layout(placeable.width, placeable.height) { placeable.place(0, 0) }
+  }
+
 @Composable
 internal fun mainNavigationLabel(tab: MainScreen.MainTab): String =
   stringResource(
@@ -1443,28 +1495,41 @@ private fun LegacyMaterialNavigationBar(
   modifier: Modifier = Modifier,
 ) {
   val density = LocalDensity.current
-  NavigationBar(
-    windowInsets = WindowInsets(0),
+  val containerColor = NavigationBarDefaults.containerColor
+  val barInsets = WindowInsets.systemBars.union(WindowInsets.displayCutout)
+  // Draw one full-width surface behind the controls and system navigation inset.
+  Box(
     modifier =
-      modifier.onGloballyPositioned { coordinates ->
-        NavigationBarState.navbarWidth = with(density) { coordinates.size.width.toDp() }
-        NavigationBarState.navigationPillHeight = with(density) { coordinates.size.height.toDp() }
-        NavigationBarState.navbarLeftOffset = with(density) { coordinates.positionInRoot().x.toDp() }
-      },
+      modifier
+        .fillMaxWidth()
+        .background(containerColor, LegacyNavigationBarShape)
+        .windowInsetsPadding(barInsets.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)),
   ) {
-    visibleTabs.forEach { tab ->
-      NavigationBarItem(
-        selected = tab == selectedTab,
-        onClick = { onTabSelected(tab) },
-        icon = {
-          MainTabIcon(
-            tab = tab,
-            tint = LocalContentColor.current,
-            contentDescription = null,
-          )
+    NavigationBar(
+      containerColor = Color.Transparent,
+      contentColor = contentColorFor(containerColor),
+      windowInsets = WindowInsets(0),
+      modifier =
+        Modifier.onGloballyPositioned { coordinates ->
+          NavigationBarState.navbarWidth = with(density) { coordinates.size.width.toDp() }
+          NavigationBarState.navigationPillHeight = with(density) { coordinates.size.height.toDp() }
+          NavigationBarState.navbarLeftOffset = with(density) { coordinates.positionInRoot().x.toDp() }
         },
-        label = { Text(mainNavigationLabel(tab)) },
-      )
+    ) {
+      visibleTabs.forEach { tab ->
+        NavigationBarItem(
+          selected = tab == selectedTab,
+          onClick = { onTabSelected(tab) },
+          icon = {
+            MainTabIcon(
+              tab = tab,
+              tint = LocalContentColor.current,
+              contentDescription = null,
+            )
+          },
+          label = { Text(mainNavigationLabel(tab)) },
+        )
+      }
     }
   }
 }
@@ -1510,6 +1575,7 @@ internal fun MainTabIcon(
 }
 
 private val MainNavigationIconSize = 28.dp
+private val LegacyNavigationBarShape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
 private val NavigationBarEasing = CubicBezierEasing(0.2f, 0f, 0f, 1f)
 private const val ADJACENT_TAB_WARMUP_DELAY_MS = 2_500L
 private const val ADJACENT_TAB_IDLE_MS = 1_200L
