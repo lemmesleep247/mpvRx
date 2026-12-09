@@ -38,8 +38,6 @@ import android.view.WindowManager
 import android.view.animation.PathInterpolator
 import androidx.activity.BackEventCompat
 import androidx.activity.OnBackPressedCallback
-import androidx.activity.SystemBarStyle
-import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.appcompat.app.AppCompatActivity
 import androidx.compose.animation.core.animateFloatAsState
@@ -126,6 +124,7 @@ import app.gyrolet.mpvrx.ui.theme.MpvrxTheme
 import app.gyrolet.mpvrx.ui.torrent.torrentSelectionActivityClass
 import app.gyrolet.mpvrx.ui.tv.startForResultOrToast
 import app.gyrolet.mpvrx.utils.device.DeviceFormFactor
+import app.gyrolet.mpvrx.utils.enableEdgeToEdgeCompat
 import app.gyrolet.mpvrx.utils.device.VulkanCapabilities
 import app.gyrolet.mpvrx.utils.device.appUiScaleOverrideConfiguration
 import app.gyrolet.mpvrx.utils.history.RecentlyPlayedOps
@@ -3009,15 +3008,7 @@ class PlayerActivity :
     isDarkBars: Boolean,
     isAudio: Boolean,
   ) {
-    val barStyle =
-      SystemBarStyle.auto(
-        lightScrim = android.graphics.Color.TRANSPARENT,
-        darkScrim = android.graphics.Color.TRANSPARENT,
-      ) { isDarkBars }
-    enableEdgeToEdge(
-      statusBarStyle = barStyle,
-      navigationBarStyle = barStyle,
-    )
+    enableEdgeToEdgeCompat(isDarkBars)
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
       window.isNavigationBarContrastEnforced = isAudio
     }
@@ -8366,6 +8357,87 @@ class PlayerActivity :
 
     if (!PlaybackSession.moveQueueItem(from, to)) publishPlaylistToSession()
     viewModel.refreshPlaylistItems()
+  }
+
+  /**
+   * Removes the playlist item at [index] from the local playlist, the playback queue and, when it
+   * belongs to a saved playlist, from the database.
+   */
+  override fun removeQueueItem(index: Int) {
+    if (index !in playlist.indices) return
+    if (isM3uPlaylist) return
+    if (PlaybackSession.queue.value.currentItem
+        ?.audiobook != null
+    ) {
+      return
+    }
+
+    val removedCurrent = index == playlistIndex
+    val previousSize = playlist.size
+
+    val mutablePlaylist = playlist.toMutableList()
+    mutablePlaylist.removeAt(index)
+    playlist = mutablePlaylist
+
+    // Keep every index-aligned metadata list on the same row as its URI.
+    if (networkPlaylistPaths.size == previousSize) {
+      networkPlaylistPaths = networkPlaylistPaths.toMutableList().apply { removeAt(index) }
+    }
+    if (networkPlaylistTitles.size == previousSize) {
+      networkPlaylistTitles = networkPlaylistTitles.toMutableList().apply { removeAt(index) }
+    }
+    if (networkPlaylistHeaders.size == previousSize) {
+      networkPlaylistHeaders = networkPlaylistHeaders.toMutableList().apply { removeAt(index) }
+    }
+    if (networkPlaylistArtworkUrls.size == previousSize) {
+      networkPlaylistArtworkUrls = networkPlaylistArtworkUrls.toMutableList().apply { removeAt(index) }
+    }
+
+    if (playlistItems.isNotEmpty() && index in playlistItems.indices) {
+      val mutableItems = playlistItems.toMutableList()
+      val removedItem = mutableItems.removeAt(index)
+      playlistItems = mutableItems
+
+      playlistEntity?.let { entity ->
+        if (!isM3uPlaylist) {
+          lifecycleScope.launch(Dispatchers.IO) {
+            runCatching {
+              playlistRepository.removeItemsFromPlaylist(listOf(removedItem))
+              // Reorder from the rows that actually survived, so a concurrent removal cannot
+              // leave a deleted item in the order being written back.
+              val remainingOrder = playlistRepository.getPlaylistItems(entity.id).map { it.id }
+              playlistRepository.reorderPlaylistItems(entity.id, remainingOrder)
+            }.onFailure { e ->
+              Log.e(TAG, "Error removing playlist item", e)
+            }
+          }
+        }
+      }
+    }
+
+    playlistIndex =
+      when {
+        playlist.isEmpty() -> 0
+        removedCurrent -> index.coerceAtMost(playlist.lastIndex)
+        index < playlistIndex -> playlistIndex - 1
+        else -> playlistIndex
+      }
+
+    val queueUpdated = PlaybackSession.removeQueueItem(index)
+    if (!queueUpdated) publishPlaylistToSession()
+    when {
+      playlist.isEmpty() -> closePlayerAfterQueueEmptied()
+      // The queue now points at the next item, but nothing has loaded it yet.
+      removedCurrent -> loadPlaylistItemInternal(playlistIndex, saveCurrentPlaybackState = false)
+    }
+    viewModel.refreshPlaylistItems()
+  }
+
+  private fun closePlayerAfterQueueEmptied() {
+    // finish() mutes at once and the normal teardown stops the now-empty core; there is nothing
+    // left to keep playing.
+    isUserFinishing = true
+    if (isInPictureInPictureMode) finishAndRemoveTask() else finish()
   }
 
   /**

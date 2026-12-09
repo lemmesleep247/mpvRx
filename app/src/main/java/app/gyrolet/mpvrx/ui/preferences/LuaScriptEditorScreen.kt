@@ -42,7 +42,9 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.input.KeyboardActionHandler
+import androidx.compose.foundation.text.input.TextFieldDecorator
+import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -86,7 +88,9 @@ import app.gyrolet.mpvrx.R
 import app.gyrolet.mpvrx.preferences.AdvancedPreferences
 import app.gyrolet.mpvrx.preferences.preference.collectAsState
 import app.gyrolet.mpvrx.presentation.Screen
+import app.gyrolet.mpvrx.utils.logging.Log
 import app.gyrolet.mpvrx.presentation.components.AppAlertDialog
+import app.gyrolet.mpvrx.presentation.components.rememberTextFieldStateForValue
 import app.gyrolet.mpvrx.presentation.components.AppDialogTextButton
 import app.gyrolet.mpvrx.presentation.components.AppDropdownMenu
 import app.gyrolet.mpvrx.presentation.components.AppDropdownMenuItem
@@ -200,8 +204,7 @@ data class LuaScriptEditorScreen(
       }
     }
 
-    // Without unsaved changes, leaving is the navigation host's Back, which the gesture previews.
-    BackHandler(enabled = isFullscreen || hasUnsavedChanges) {
+    BackHandler {
       if (isFullscreen) {
         isFullscreen = false
       } else {
@@ -228,24 +231,25 @@ data class LuaScriptEditorScreen(
     LaunchedEffect(scriptName, mpvConfStorageLocation) {
       if (scriptName != null && mpvConfStorageLocation.isNotBlank()) {
         withContext(Dispatchers.IO) {
-          val _ =
-            runCatching {
-              val scriptFile = resolveLuaScriptsDir(context, mpvConfStorageLocation)?.findFile(scriptName)
-              if (scriptFile != null && scriptFile.exists()) {
-                val content =
-                  context.contentResolver.openInputStream(scriptFile.uri)?.bufferedReader()?.use { reader ->
-                    reader.readText()
-                  }
-                if (content != null) {
-                  withContext(Dispatchers.Main) {
-                    loadedContent = content
-                    if (!userEditedWhileLoading) {
-                      scriptContent = content
-                    }
+          runCatching {
+            val scriptFile = resolveLuaScriptsDir(context, mpvConfStorageLocation)?.findFile(scriptName)
+            if (scriptFile != null && scriptFile.exists()) {
+              val content =
+                context.contentResolver.openInputStream(scriptFile.uri)?.bufferedReader()?.use { reader ->
+                  reader.readText()
+                }
+              if (content != null) {
+                withContext(Dispatchers.Main) {
+                  loadedContent = content
+                  if (!userEditedWhileLoading) {
+                    scriptContent = content
                   }
                 }
               }
             }
+          }
+        }.onFailure { error ->
+          Log.w("LuaScriptEditorScreen", "Failed to load script file", error)
         }
       }
     }
@@ -259,7 +263,8 @@ data class LuaScriptEditorScreen(
             context.getString(R.string.ui_please_enter_a_file_name),
             Toast.LENGTH_SHORT,
           ).show()
-        val _ = runCatching { fileNameFocusRequester.requestFocus() }
+        // The filename field may not be in the composition yet; focusing then is a no-op.
+        runCatching { fileNameFocusRequester.requestFocus() }.onFailure { }
         return
       }
 
@@ -738,24 +743,24 @@ data class LuaScriptEditorScreen(
                       modifier = Modifier.size(18.dp),
                     )
                     BasicTextField(
-                      value = fileName,
-                      onValueChange = { updated ->
-                        val cleaned = updated.replace("\n", "").replace("\r", "")
-                        when {
-                          cleaned.endsWith(".lua", ignoreCase = true) -> {
-                            fileName = cleaned.dropLast(4)
-                            scriptExtension = "lua"
+                      state =
+                        rememberTextFieldStateForValue(fileName) { updated ->
+                          val cleaned = updated.replace("\n", "").replace("\r", "")
+                          when {
+                            cleaned.endsWith(".lua", ignoreCase = true) -> {
+                              fileName = cleaned.dropLast(4)
+                              scriptExtension = "lua"
+                            }
+                            cleaned.endsWith(".js", ignoreCase = true) -> {
+                              fileName = cleaned.dropLast(3)
+                              scriptExtension = "js"
+                            }
+                            else -> fileName = cleaned
                           }
-                          cleaned.endsWith(".js", ignoreCase = true) -> {
-                            fileName = cleaned.dropLast(3)
-                            scriptExtension = "js"
-                          }
-                          else -> fileName = cleaned
-                        }
-                      },
-                      singleLine = true,
+                        },
+                      lineLimits = TextFieldLineLimits.SingleLine,
                       keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                      keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
+                      onKeyboardAction = KeyboardActionHandler { focusManager.clearFocus() },
                       textStyle =
                         MaterialTheme.typography.bodyMedium.copy(
                           fontFamily = FontFamily.Monospace,
@@ -768,7 +773,7 @@ data class LuaScriptEditorScreen(
                           .weight(1f)
                           .focusRequester(fileNameFocusRequester)
                           .onFocusChanged { isFileNameFocused = it.isFocused },
-                      decorationBox = { innerTextField ->
+                      decorator = TextFieldDecorator { innerTextField ->
                         Box(contentAlignment = Alignment.CenterStart) {
                           if (fileName.isEmpty()) {
                             Text(

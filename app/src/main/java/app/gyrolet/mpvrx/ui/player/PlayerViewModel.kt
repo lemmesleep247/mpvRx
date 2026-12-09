@@ -2623,8 +2623,21 @@ class PlayerViewModel(
   private val _repeatMode = MutableStateFlow(RepeatMode.OFF)
   val repeatMode: StateFlow<RepeatMode> = _repeatMode.asStateFlow()
 
+  // Separate repeat memory per media kind: audio and video remember their own repeat mode
+  // (off, repeat one, or repeat all) instead of sharing the last mode either kind used.
+  private val _audioRepeatMode = MutableStateFlow(RepeatMode.OFF)
+  val audioRepeatMode: StateFlow<RepeatMode> = _audioRepeatMode.asStateFlow()
+  private val _videoRepeatMode = MutableStateFlow(RepeatMode.OFF)
+  val videoRepeatMode: StateFlow<RepeatMode> = _videoRepeatMode.asStateFlow()
+
   private val _shuffleEnabled = MutableStateFlow(false)
   val shuffleEnabled: StateFlow<Boolean> = _shuffleEnabled.asStateFlow()
+
+  // Separate shuffle memory per media kind: audio and video remember their own shuffle state.
+  private val _audioShuffleEnabled = MutableStateFlow(false)
+  val audioShuffleEnabled: StateFlow<Boolean> = _audioShuffleEnabled.asStateFlow()
+  private val _videoShuffleEnabled = MutableStateFlow(false)
+  val videoShuffleEnabled: StateFlow<Boolean> = _videoShuffleEnabled.asStateFlow()
 
   // A-B Loop state — combined for atomic updates
   data class ABLoopState(
@@ -3130,11 +3143,133 @@ class PlayerViewModel(
       val queue = PlaybackSession.queue.value
       _repeatMode.value = queue.repeatMode
       _shuffleEnabled.value = queue.shuffleEnabled
+      // Seed both kinds from the queue too: the per-kind collector below must not read the default
+      // `false` and silently turn shuffle off on an already-shuffled queue.
+      _audioShuffleEnabled.value = queue.shuffleEnabled
+      _videoShuffleEnabled.value = queue.shuffleEnabled
+      _audioRepeatMode.value = queue.repeatMode
+      _videoRepeatMode.value = queue.repeatMode
     } else {
       _repeatMode.value = playerPreferences.repeatMode.get()
+      _audioRepeatMode.value = playerPreferences.audioRepeatMode.get()
+      _videoRepeatMode.value = playerPreferences.videoRepeatMode.get()
       _shuffleEnabled.value = playerPreferences.shuffleEnabled.get()
+      _audioShuffleEnabled.value = playerPreferences.audioShuffleEnabled.get()
+      _videoShuffleEnabled.value = playerPreferences.videoShuffleEnabled.get()
       PlaybackSession.setRepeatMode(_repeatMode.value)
       PlaybackSession.setShuffleEnabled(_shuffleEnabled.value)
+    }
+
+    // Keep the effective shuffle flag in sync with the current media kind's remembered shuffle so
+    // the toggle reflects audio vs. video shuffle independently. The same collector adopts queue
+    // changes made outside this ViewModel (notification, widget and media-session controls).
+    viewModelScope.launch(playbackStateDispatcher) {
+      var lastKind: DeclaredPlaybackMediaKind? = null
+      var lastWasAudiobook = false
+      PlaybackSession.queue
+        .map {
+          val item = it.currentItem
+          Triple(
+            item?.declaredMediaKind() ?: DeclaredPlaybackMediaKind.UNKNOWN,
+            item?.audiobook != null,
+            it.shuffleEnabled,
+          )
+        }.distinctUntilChanged()
+        .collect { (kind, isAudiobook, shuffling) ->
+          val scopeChanged = kind != lastKind || isAudiobook != lastWasAudiobook
+          lastKind = kind
+          lastWasAudiobook = isAudiobook
+          when {
+            isAudiobook -> {
+              // Audiobooks never shuffle. Their queue starts shuffled off; adopting that value
+              // must not overwrite the remembered music shuffle.
+              if (_shuffleEnabled.value) _shuffleEnabled.value = false
+              if (shuffling) PlaybackSession.setShuffleEnabled(false)
+            }
+            kind == DeclaredPlaybackMediaKind.UNKNOWN -> {
+              if (_shuffleEnabled.value != shuffling) _shuffleEnabled.value = shuffling
+            }
+            else -> {
+              val remembered =
+                if (kind == DeclaredPlaybackMediaKind.AUDIO) {
+                  _audioShuffleEnabled
+                } else {
+                  _videoShuffleEnabled
+                }
+              if (scopeChanged && !hostedInBrowser) {
+                // A new media kind restores its own remembered shuffle.
+                if (_shuffleEnabled.value != remembered.value) {
+                  _shuffleEnabled.value = remembered.value
+                }
+                if (shuffling != remembered.value) {
+                  PlaybackSession.setShuffleEnabled(remembered.value)
+                }
+              } else {
+                // The queue is authoritative for the current kind. This keeps the per-kind state
+                // current when a notification or media control toggles shuffle, and mirrors the
+                // service for the browser-hosted sheet.
+                if (remembered.value != shuffling) remembered.value = shuffling
+                if (_shuffleEnabled.value != shuffling) _shuffleEnabled.value = shuffling
+              }
+            }
+          }
+        }
+    }
+
+    // Keep the effective repeat mode in sync with the current media kind's remembered repeat, the
+    // same way the shuffle collector above handles shuffle. The same collector adopts queue
+    // changes made outside this ViewModel (notification, widget and media-session controls).
+    viewModelScope.launch(playbackStateDispatcher) {
+      var lastKind: DeclaredPlaybackMediaKind? = null
+      var lastWasAudiobook = false
+      PlaybackSession.queue
+        .map {
+          val item = it.currentItem
+          Triple(
+            item?.declaredMediaKind() ?: DeclaredPlaybackMediaKind.UNKNOWN,
+            item?.audiobook != null,
+            it.repeatMode,
+          )
+        }.distinctUntilChanged()
+        .collect { (kind, isAudiobook, repeating) ->
+          val scopeChanged = kind != lastKind || isAudiobook != lastWasAudiobook
+          lastKind = kind
+          lastWasAudiobook = isAudiobook
+          when {
+            isAudiobook -> {
+              // Audiobooks never repeat. Their queue starts repeat-off; adopting that value must
+              // not overwrite the remembered music/video repeat modes.
+              if (_repeatMode.value != RepeatMode.OFF) _repeatMode.value = RepeatMode.OFF
+              if (repeating != RepeatMode.OFF) PlaybackSession.setRepeatMode(RepeatMode.OFF)
+            }
+            kind == DeclaredPlaybackMediaKind.UNKNOWN -> {
+              if (_repeatMode.value != repeating) _repeatMode.value = repeating
+            }
+            else -> {
+              val remembered =
+                if (kind == DeclaredPlaybackMediaKind.AUDIO) {
+                  _audioRepeatMode
+                } else {
+                  _videoRepeatMode
+                }
+              if (scopeChanged && !hostedInBrowser) {
+                // A new media kind restores its own remembered repeat mode.
+                if (_repeatMode.value != remembered.value) {
+                  _repeatMode.value = remembered.value
+                }
+                if (repeating != remembered.value) {
+                  PlaybackSession.setRepeatMode(remembered.value)
+                }
+              } else {
+                // The queue is authoritative for the current kind. This keeps the per-kind state
+                // current when a notification or media control changes repeat, and mirrors the
+                // service for the browser-hosted sheet.
+                if (remembered.value != repeating) remembered.value = repeating
+                if (_repeatMode.value != repeating) _repeatMode.value = repeating
+              }
+            }
+          }
+        }
     }
 
     // Observe volume boost cap changes to enforce limits dynamically (in PiP)
@@ -7565,6 +7700,17 @@ class PlayerViewModel(
     host?.reorderQueueItem(from, to)
   }
 
+  fun removePlaylistItem(index: Int) {
+    // Audiobook queues are managed by AudiobookPlayback; a swipe must not rewrite their tracks.
+    if (PlaybackSession.queue.value.currentItem
+        ?.audiobook != null
+    ) {
+      return
+    }
+    host?.removeQueueItem(index)
+    refreshPlaylistItems()
+  }
+
   /**
    * Refreshes the playlist items to update the currently playing indicator.
    * Called when a new video starts playing to update the playlist UI.
@@ -7587,6 +7733,13 @@ class PlayerViewModel(
           // Load metadata only when the playlist sheet is actually in use.
           loadPlaylistMetadataAsync(updatedItems)
         }
+      } else if (PlaybackSession.queue.value.items
+          .isEmpty()
+      ) {
+        // Removing the last queued row leaves no playlist; publish that instead of keeping the
+        // rows of the queue that no longer exists.
+        metadataCache.evictAll()
+        _playlistItems.value = emptyList()
       }
     }
   }
@@ -7711,34 +7864,95 @@ class PlayerViewModel(
 
   fun cycleRepeatMode() {
     val queue = PlaybackSession.queue.value
+    val current = queue.currentItem
+    if (current?.audiobook != null) return
+    val kind = current?.declaredMediaKind() ?: DeclaredPlaybackMediaKind.UNKNOWN
 
-    _repeatMode.value =
-      when (queue.repeatMode) {
+    // Repeat is remembered separately per media kind: cycling while audio is current advances
+    // audio repeat, while video is current advances video repeat. The effective mode drives the
+    // queue and UI.
+    val was =
+      when (kind) {
+        DeclaredPlaybackMediaKind.AUDIO -> _audioRepeatMode.value
+        DeclaredPlaybackMediaKind.VIDEO -> _videoRepeatMode.value
+        else -> _repeatMode.value
+      }
+    val next =
+      when (was) {
         RepeatMode.OFF -> RepeatMode.ONE
         RepeatMode.ONE -> if (queue.isExplicitQueue) RepeatMode.ALL else RepeatMode.OFF
         RepeatMode.ALL -> RepeatMode.OFF
       }
 
-    // Persist the repeat mode
-    playerPreferences.repeatMode.set(_repeatMode.value)
-    PlaybackSession.setRepeatMode(_repeatMode.value)
+    when (kind) {
+      DeclaredPlaybackMediaKind.AUDIO -> {
+        _audioRepeatMode.value = next
+        playerPreferences.audioRepeatMode.set(next)
+      }
+      DeclaredPlaybackMediaKind.VIDEO -> {
+        _videoRepeatMode.value = next
+        playerPreferences.videoRepeatMode.set(next)
+      }
+      else -> {
+        // The kind is not known yet, so let both kinds inherit this choice; applying it to only
+        // one later would undo the cycle as soon as the file reports its type.
+        _audioRepeatMode.value = next
+        _videoRepeatMode.value = next
+        playerPreferences.audioRepeatMode.set(next)
+        playerPreferences.videoRepeatMode.set(next)
+      }
+    }
+
+    // Keep the legacy flag as the last effective choice for launches that predate the media kind.
+    playerPreferences.repeatMode.set(next)
+    _repeatMode.value = next
+    PlaybackSession.setRepeatMode(next)
 
     // Show overlay update instead of toast
-    playerUpdate.value = PlayerUpdates.RepeatMode(_repeatMode.value)
+    playerUpdate.value = PlayerUpdates.RepeatMode(next)
   }
 
   fun toggleShuffle() {
-    _shuffleEnabled.value = !PlaybackSession.queue.value.shuffleEnabled
-
-    // Persist the shuffle state
-    playerPreferences.shuffleEnabled.set(_shuffleEnabled.value)
-    PlaybackSession.setShuffleEnabled(_shuffleEnabled.value)
+    // Shuffle is remembered separately per media kind: toggling while audio is current flips audio
+    // shuffle, while video flips video shuffle. The effective flag drives the queue and UI.
+    val current = PlaybackSession.queue.value.currentItem
+    if (current?.audiobook != null) return
+    val kind = current?.declaredMediaKind() ?: DeclaredPlaybackMediaKind.UNKNOWN
+    val was =
+      when (kind) {
+        DeclaredPlaybackMediaKind.AUDIO -> _audioShuffleEnabled.value
+        DeclaredPlaybackMediaKind.VIDEO -> _videoShuffleEnabled.value
+        else -> _shuffleEnabled.value
+      }
+    val next = !was
+    when (kind) {
+      DeclaredPlaybackMediaKind.AUDIO -> {
+        _audioShuffleEnabled.value = next
+        playerPreferences.audioShuffleEnabled.set(next)
+      }
+      DeclaredPlaybackMediaKind.VIDEO -> {
+        _videoShuffleEnabled.value = next
+        playerPreferences.videoShuffleEnabled.set(next)
+      }
+      else -> {
+        // The kind is not known yet, so let both kinds inherit this choice; applying it to only
+        // one later would undo the toggle as soon as the file reports its type.
+        _audioShuffleEnabled.value = next
+        _videoShuffleEnabled.value = next
+        playerPreferences.audioShuffleEnabled.set(next)
+        playerPreferences.videoShuffleEnabled.set(next)
+      }
+    }
+    // Keep the legacy flag as the last effective choice for launches that predate the media kind.
+    playerPreferences.shuffleEnabled.set(next)
+    _shuffleEnabled.value = next
+    PlaybackSession.setShuffleEnabled(next)
 
     // Notify activity to handle shuffle state change
-    host?.onQueueShuffleChanged(_shuffleEnabled.value)
+    host?.onQueueShuffleChanged(next)
 
     // Show overlay update instead of toast
-    playerUpdate.value = PlayerUpdates.Shuffle(_shuffleEnabled.value)
+    playerUpdate.value = PlayerUpdates.Shuffle(next)
   }
 
   // ==================== A-B Loop ====================

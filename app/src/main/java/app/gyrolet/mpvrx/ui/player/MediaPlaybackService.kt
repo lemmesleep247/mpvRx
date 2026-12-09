@@ -50,6 +50,7 @@ import androidx.media.utils.MediaConstants.SESSION_EXTRAS_KEY_SLOT_RESERVATION_S
 import app.gyrolet.mpvrx.R
 import app.gyrolet.mpvrx.data.lyrics.LyricsTranslationService
 import app.gyrolet.mpvrx.database.entities.PlaybackStateEntity
+import app.gyrolet.mpvrx.database.repository.PlaylistRepository
 import app.gyrolet.mpvrx.domain.playbackstate.repository.PlaybackStateRepository
 import app.gyrolet.mpvrx.domain.thumbnail.ThumbnailRepository
 import app.gyrolet.mpvrx.domain.thumbnail.getArtwork
@@ -282,6 +283,8 @@ class MediaPlaybackService :
 
     internal fun playQueueItemFromApp(index: Int): Boolean = activeInstance?.playQueueItemFromSession(index) == true
 
+    internal fun removeQueueItemFromApp(index: Int): Boolean = activeInstance?.removeQueueItemFromSession(index) == true
+
     internal fun setExternalDisplayActive(active: Boolean) {
       activeInstance?.updateExternalDisplayWakeLock(active)
     }
@@ -384,6 +387,7 @@ class MediaPlaybackService :
   private val thumbnailRepository: ThumbnailRepository by inject()
   private val gesturePreferences: GesturePreferences by inject()
   private val playbackStateRepository: PlaybackStateRepository by inject()
+  private val playlistRepository: PlaylistRepository by inject()
   private val torrentStreamingEngine: TorrentStreamingEngine by inject()
   private val subtitlesPreferences: SubtitlesPreferences by inject()
   private val lyricsRepository: LyricsRepository by inject()
@@ -1151,9 +1155,9 @@ class MediaPlaybackService :
     val previous = thumbnail
     lastThumbnailSource = source?.let(::WeakReference)
     thumbnail = ownedCopy
-    // Notifications are rebuilt from current state on every post, so a recycled bitmap is never
-    // parcelled again.
-    previous?.takeIf { it !== ownedCopy && !it.isRecycled }?.recycle()
+    // Never recycle the previous artwork: the MediaSession keeps the last metadata bundle and may
+    // be parcelling it on another thread (mpv END_FILE calls this off the main thread). Pixels live
+    // on the Java heap since API 26, so dropping the reference is enough.
     return previous !== ownedCopy
   }
 
@@ -1258,6 +1262,40 @@ class MediaPlaybackService :
       return false
     }
     applySessionItem(item)
+    return true
+  }
+
+  /**
+   * Removes a queue row for the in-app host and, when the playing row itself goes away, loads the
+   * item the queue promotes so mpv does not keep playing a file that is no longer queued.
+   */
+  private fun removeQueueItemFromSession(index: Int): Boolean {
+    if (!canHandleTransportAction()) return false
+    val queue = PlaybackSession.queue.value
+    if (index !in queue.items.indices) return false
+    val removedPlaylistItemId = queue.items[index].playlistItemId
+    val removingCurrent = index == queue.currentIndex
+    schedulePlaybackStateSave(force = true)
+    if (!PlaybackSession.removeQueueItem(index)) {
+      refreshTransportControls()
+      return false
+    }
+    // A queue opened from a saved playlist keeps that playlist in sync with the rows on screen.
+    if (removedPlaylistItemId != null) {
+      serviceScope.launch(Dispatchers.IO) {
+        runCatching { playlistRepository.removeItemFromPlaylistById(removedPlaylistItemId) }
+          .onFailure { error -> Log.e(TAG, "Failed to remove queue row from its playlist", error) }
+      }
+    }
+    val updated = PlaybackSession.queue.value
+    when {
+      updated.items.isEmpty() -> stopPlaybackAndService()
+      removingCurrent -> {
+        val item = PlaybackSession.playQueueItem(updated.currentIndex)
+        if (item == null) stopPlaybackAndService() else applySessionItem(item)
+      }
+      else -> refreshTransportControls()
+    }
     return true
   }
 
@@ -1473,6 +1511,18 @@ class MediaPlaybackService :
     if (!canHandleTransportAction() || !hasSessionMedia() || item == null || item.audiobook != null) return
     val next = PlaybackSession.cycleQueuePlaybackMode() ?: return
     playerPreferences.repeatMode.set(next.repeatMode)
+    val kind = item.declaredMediaKind()
+    when (kind) {
+      DeclaredPlaybackMediaKind.AUDIO -> {
+        playerPreferences.audioRepeatMode.set(next.repeatMode)
+        playerPreferences.audioShuffleEnabled.set(next.shuffleEnabled)
+      }
+      DeclaredPlaybackMediaKind.VIDEO -> {
+        playerPreferences.videoRepeatMode.set(next.repeatMode)
+        playerPreferences.videoShuffleEnabled.set(next.shuffleEnabled)
+      }
+      else -> Unit
+    }
     playerPreferences.shuffleEnabled.set(next.shuffleEnabled)
   }
 
@@ -1485,6 +1535,13 @@ class MediaPlaybackService :
       return
     }
     PlaybackSession.setShuffleEnabled(enabled)
+    val kind = queue.currentItem?.declaredMediaKind() ?: DeclaredPlaybackMediaKind.UNKNOWN
+    when (kind) {
+      DeclaredPlaybackMediaKind.AUDIO -> playerPreferences.audioShuffleEnabled.set(enabled)
+      DeclaredPlaybackMediaKind.VIDEO -> playerPreferences.videoShuffleEnabled.set(enabled)
+      else -> Unit
+    }
+    // The legacy flag keeps the last effective choice for the next launch's initial queue state.
     playerPreferences.shuffleEnabled.set(enabled)
   }
 
@@ -1499,7 +1556,15 @@ class MediaPlaybackService :
         else -> requested
       }
     PlaybackSession.setRepeatMode(mode)
-    if (!audiobook) playerPreferences.repeatMode.set(mode)
+    if (!audiobook) {
+      playerPreferences.repeatMode.set(mode)
+      val kind = queue.currentItem?.declaredMediaKind() ?: DeclaredPlaybackMediaKind.UNKNOWN
+      when (kind) {
+        DeclaredPlaybackMediaKind.AUDIO -> playerPreferences.audioRepeatMode.set(mode)
+        DeclaredPlaybackMediaKind.VIDEO -> playerPreferences.videoRepeatMode.set(mode)
+        else -> Unit
+      }
+    }
     publishRepeatMode(mode)
   }
 
@@ -2787,9 +2852,6 @@ class MediaPlaybackService :
         }
       }
 
-      thumbnail?.let {
-        if (!it.isRecycled) it.recycle()
-      }
       thumbnail = null
 
       Log.d(TAG, "Service cleanup completed")
