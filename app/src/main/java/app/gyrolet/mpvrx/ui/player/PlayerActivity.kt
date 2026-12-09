@@ -1100,6 +1100,12 @@ class PlayerActivity :
         override fun handleOnBackPressed() {
           // Already shrinking into the mini player; a second Back must not restart the hand-off.
           if (sheetCollapse != SheetCollapse.NONE) return
+          Log.d(
+            TAG,
+            "Back pressed: ready=$isReady sheet=${viewModel.sheetShown.value} " +
+              "panel=${viewModel.panelShown.value} locked=${viewModel.areControlsLocked.value} " +
+              "confirmExit=${gesturePreferences.confirmBackToExit.get()}",
+          )
           val sheetDrag = predictivePlayerSheetDrag
           predictivePlayerSheetDrag = null
           resetPredictiveBackProgress(animate = false)
@@ -3032,12 +3038,11 @@ class PlayerActivity :
         applyLegacySystemBars(showStatus, showNavigation, isAudio, lightBars)
       } else {
         windowInsetsController.apply {
-          systemBarsBehavior =
-            if (isAudio) {
-              WindowInsetsControllerCompat.BEHAVIOR_DEFAULT
-            } else {
-              WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            }
+          // BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE makes the first edge swipe only reveal the
+          // bars, eating the Back gesture with it (#873: two back swipes to leave the player).
+          // BEHAVIOR_DEFAULT lets system gestures through regardless of bar visibility, and
+          // handleSystemBarsVisibility still re-hides revealed bars after a short delay.
+          systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_DEFAULT
 
           if (showStatus) {
             show(WindowInsetsCompat.Type.statusBars())
@@ -3078,7 +3083,8 @@ class PlayerActivity :
     var requestedFlags = layoutFlags
     if (!showStatus) requestedFlags = requestedFlags or View.SYSTEM_UI_FLAG_FULLSCREEN
     if (!showNavigation) requestedFlags = requestedFlags or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
-    if (!isAudio) requestedFlags = requestedFlags or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+    // Non-sticky immersive, like BEHAVIOR_DEFAULT above: sticky would eat the first Back swipe.
+    if (!isAudio) requestedFlags = requestedFlags or View.SYSTEM_UI_FLAG_IMMERSIVE
     if (lightBars) {
       requestedFlags =
         requestedFlags or View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
@@ -6510,11 +6516,11 @@ class PlayerActivity :
     // Transport intents control the existing session and must not replace its media/source intent.
     when (intent.action) {
       MediaPlaybackService.ACTION_NOTIFICATION_PREVIOUS -> {
-        playPreviousQueueItem()
+        viewModel.handleMediaPrevious(useQueue = true)
         return
       }
       MediaPlaybackService.ACTION_NOTIFICATION_NEXT -> {
-        playNextQueueItem()
+        viewModel.handleMediaNext(useQueue = true)
         return
       }
       MediaPlaybackService.ACTION_OPEN_PLAYER -> {
@@ -7858,7 +7864,12 @@ class PlayerActivity :
         }
         TvPlayerRemoteAction.TOGGLE_PLAYBACK -> {
           consumedTvRemoteKeys += keyCode
-          if ((event?.repeatCount ?: 0) == 0) viewModel.pauseUnpause()
+          if ((event?.repeatCount ?: 0) == 0) {
+            when (keyCode) {
+              KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_HEADSETHOOK -> viewModel.handleMediaPlayPause()
+              else -> viewModel.pauseUnpause()
+            }
+          }
           viewModel.showControls()
           return true
         }
@@ -7880,10 +7891,10 @@ class PlayerActivity :
           consumedTvRemoteKeys += keyCode
           if ((event?.repeatCount ?: 0) == 0) {
             when (keyCode) {
-              KeyEvent.KEYCODE_MEDIA_PLAY -> viewModel.unpause()
-              KeyEvent.KEYCODE_MEDIA_PAUSE -> viewModel.pause()
-              KeyEvent.KEYCODE_MEDIA_PREVIOUS -> viewModel.playPrevious()
-              KeyEvent.KEYCODE_MEDIA_NEXT -> viewModel.playNext()
+              KeyEvent.KEYCODE_MEDIA_PLAY -> viewModel.handleMediaPlayPause(shouldPlay = true)
+              KeyEvent.KEYCODE_MEDIA_PAUSE -> viewModel.handleMediaPlayPause(shouldPlay = false)
+              KeyEvent.KEYCODE_MEDIA_PREVIOUS -> viewModel.handleMediaPrevious(useQueue = true)
+              KeyEvent.KEYCODE_MEDIA_NEXT -> viewModel.handleMediaNext(useQueue = true)
             }
           }
           return true
@@ -8025,12 +8036,12 @@ class PlayerActivity :
       }
 
       KeyEvent.KEYCODE_MEDIA_PLAY -> {
-        viewModel.unpause()
+        viewModel.handleMediaPlayPause(shouldPlay = true)
         return true
       }
 
       KeyEvent.KEYCODE_MEDIA_PAUSE -> {
-        viewModel.pause()
+        viewModel.handleMediaPlayPause(shouldPlay = false)
         return true
       }
 

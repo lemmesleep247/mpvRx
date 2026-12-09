@@ -13,17 +13,22 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.net.Uri
 import android.provider.MediaStore
+import android.widget.Toast
+import app.gyrolet.mpvrx.R
 import app.gyrolet.mpvrx.database.entities.RecentlyPlayedEntity
 import app.gyrolet.mpvrx.domain.media.model.Video
+import app.gyrolet.mpvrx.domain.media.model.VideoFolder
 import app.gyrolet.mpvrx.domain.recentlyplayed.repository.RecentlyPlayedRepository
 import app.gyrolet.mpvrx.preferences.AdvancedPreferences
 import app.gyrolet.mpvrx.utils.media.ScopedHiddenFolderScanner
+import app.gyrolet.mpvrx.utils.media.fileExtension
+import app.gyrolet.mpvrx.utils.storage.FileTypeUtils
+import app.gyrolet.mpvrx.utils.storage.storagePathKey
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
-import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.withContext
 import org.koin.java.KoinJavaComponent.inject
 import java.io.File
@@ -33,7 +38,9 @@ object RecentlyPlayedOps {
   private val preferences: AdvancedPreferences by inject(AdvancedPreferences::class.java)
   private val context: Context by inject(Context::class.java)
 
+  private const val HISTORY_SCAN_LIMIT = 1000
   private val MEDIA_STORE_PREFIX = "content://${MediaStore.AUTHORITY}/"
+  private const val LISTING_HISTORY_LIMIT = 100
 
   private class MediaStoreRow(
     val exists: Boolean,
@@ -74,6 +81,32 @@ object RecentlyPlayedOps {
     )
   }
 
+  /**
+   * Records an item that began playing with no player screen open (mini player, notification
+   * skip, queue advance). The player screen saves its own items, so an item that is already the
+   * newest entry is left alone instead of being added a second time under another path form.
+   */
+  suspend fun recordBackgroundPlayback(
+    filePath: String,
+    fileName: String,
+    title: String?,
+    durationMs: Long,
+  ) {
+    withContext(Dispatchers.IO) {
+      val newest = kotlin.runCatching { repository.getRecentlyPlayed(1).firstOrNull() }.getOrNull()
+      if (newest != null && historyIdentityKeys(newest.filePath).intersect(historyIdentityKeys(filePath)).isNotEmpty()) {
+        return@withContext
+      }
+      addRecentlyPlayed(
+        filePath = filePath,
+        fileName = fileName,
+        videoTitle = title,
+        duration = durationMs,
+        launchSource = "normal",
+      )
+    }
+  }
+
   suspend fun clearAll() {
     repository.clearAll()
   }
@@ -98,10 +131,62 @@ object RecentlyPlayedOps {
 
   suspend fun getLastPlayed(): String? = getLastPlayedEntity()?.filePath
 
-  suspend fun getLastPlayedEntity(): app.gyrolet.mpvrx.database.entities.RecentlyPlayedEntity? {
+  /**
+   * Whether [entity] is audio (true), video (false) or cannot be told (null). History rows carry no
+   * media type, so the signals are tried in order: the extension of the stored path (the real
+   * file), a MediaStore audio/video URI, the provider's MIME type, and last the stored name, which
+   * can be a free-form title. Streams and providers that reveal nothing stay unknown, so they
+   * never resume from either section. May query a content provider; call off the main thread.
+   */
+  private fun isAudioEntity(entity: RecentlyPlayedEntity): Boolean? {
+    fun byExtension(source: String): Boolean? {
+      val ext = source.fileExtension().lowercase()
+      return when (ext) {
+        in FileTypeUtils.VIDEO_EXTENSIONS -> false
+        in FileTypeUtils.AUDIO_EXTENSIONS -> true
+        else -> null
+      }
+    }
+
+    val path = entity.filePath
+    byExtension(path)?.let { return it }
+    if (path.startsWith(MEDIA_STORE_PREFIX)) {
+      if ("/audio/" in path) return true
+      if ("/video/" in path) return false
+    }
+    if (path.startsWith("content://")) {
+      val mime = kotlin.runCatching { context.contentResolver.getType(Uri.parse(path)) }.getOrNull()
+      when {
+        mime == null -> Unit
+        mime.startsWith("audio/") -> return true
+        mime.startsWith("video/") -> return false
+      }
+    }
+    return byExtension(entity.fileName)
+  }
+
+  /** Tells the user that the section has nothing to resume yet. Call from the main thread. */
+  fun showNothingToResume(audio: Boolean) {
+    Toast
+      .makeText(
+        context,
+        if (audio) R.string.ui_no_recent_audio else R.string.ui_no_recent_video,
+        Toast.LENGTH_SHORT,
+      ).show()
+  }
+
+  /**
+   * The most recent playable history entry. With [audio] set, only audio (true) or only video
+   * (false) entries are considered, so each section resumes only its own last played item.
+   * Returns null when that section has no history yet.
+   */
+  suspend fun getLastPlayedEntity(audio: Boolean? = null): RecentlyPlayedEntity? {
     return withContext(Dispatchers.IO) {
-      val recent = kotlin.runCatching { repository.getRecentlyPlayed(limit = 50) }.getOrDefault(emptyList())
-      for (entity in recent) {
+      // The whole history is walked lazily, so a long run of the other type cannot hide an older
+      // entry of this section.
+      val history = kotlin.runCatching { repository.getRecentlyPlayed(limit = HISTORY_SCAN_LIMIT) }.getOrDefault(emptyList())
+      for (entity in history) {
+        if (audio != null && isAudioEntity(entity) != audio) continue
         val path = entity.filePath
         val mediaStoreRow = mediaStoreRow(path)
         if (mediaStoreRow != null) {
@@ -130,7 +215,7 @@ object RecentlyPlayedOps {
    */
   suspend fun lastPlayedOf(
     videos: List<Video>,
-    limit: Int = 100,
+    limit: Int = HISTORY_SCAN_LIMIT,
   ): Video? =
     withContext(Dispatchers.IO) {
       if (videos.isEmpty()) return@withContext null
@@ -145,27 +230,79 @@ object RecentlyPlayedOps {
   fun lastPlayedVideo(
     history: List<RecentlyPlayedEntity>,
     videos: List<Video>,
-  ): Video? {
-    if (history.isEmpty() || videos.isEmpty()) return null
+  ): Video? = lastPlayedMatch(history, videos, Video::path, Video::uri)
 
-    val videosByKey = HashMap<String, Video>(videos.size * 3)
-    videos.forEach { video ->
-      (mediaIdentityKeys(video.path) + mediaIdentityKeys(video.uri.toString())).forEach { key ->
-        videosByKey.putIfAbsent(key, video)
+  fun observeLastPlayedVideoPath(videos: Flow<List<Video>>): Flow<String?> =
+    observeLastPlayedPath(videos, Video::path, Video::uri)
+
+  internal fun <T> observeLastPlayedPath(
+    items: Flow<List<T>>,
+    path: (T) -> String,
+    uri: (T) -> Uri,
+  ): Flow<String?> =
+    combine(items, repository.observeRecentlyPlayed(LISTING_HISTORY_LIMIT)) { listing, history ->
+      lastPlayedMatch(history, listing, path, uri)?.let(path)
+    }.distinctUntilChanged().flowOn(Dispatchers.IO)
+
+  private fun <T> lastPlayedMatch(
+    history: List<RecentlyPlayedEntity>,
+    items: List<T>,
+    path: (T) -> String,
+    uri: (T) -> Uri,
+  ): T? {
+    if (history.isEmpty() || items.isEmpty()) return null
+
+    val itemsByKey = HashMap<String, T>(items.size)
+    items.forEach { item ->
+      (mediaIdentityKeys(path(item)) + mediaIdentityKeys(uri(item).toString())).forEach { key ->
+        itemsByKey.putIfAbsent(key, item)
       }
     }
     return history.firstNotNullOfOrNull { entity ->
-      historyIdentityKeys(entity.filePath).firstNotNullOfOrNull(videosByKey::get)
+      historyIdentityKeys(entity.filePath).firstNotNullOfOrNull(itemsByKey::get)
     }
   }
+
+  internal fun observeLastPlayedFolderPath(
+    folders: Flow<List<VideoFolder>>,
+    includeAudio: Flow<Boolean>,
+    audioOnly: Boolean,
+  ): Flow<String?> =
+    combine(folders, includeAudio, repository.observeRecentlyPlayed(LISTING_HISTORY_LIMIT)) { listing, allowAudio, history ->
+      val folderKeys =
+        listing.mapNotNullTo(hashSetOf()) { folder ->
+          storagePathKey(ScopedHiddenFolderScanner.localPathOf(Uri.parse(folder.path)) ?: folder.path)
+        }
+      if (folderKeys.isEmpty()) {
+        null
+      } else {
+        history.firstNotNullOfOrNull { entity ->
+          val isAudio = FileTypeUtils.isAudioFile(File(entity.fileName))
+          if ((audioOnly && !isAudio) || (isAudio && !audioOnly && !allowAudio)) {
+            return@firstNotNullOfOrNull null
+          }
+          historyIdentityKeys(entity.filePath).firstOrNull { key ->
+            key.startsWith('/') && storagePathKey(File(key).parent) in folderKeys
+          }
+        }
+      }
+    }.distinctUntilChanged().flowOn(Dispatchers.IO)
 
   fun matchesVideoPath(
     historyPath: String?,
     video: Video,
+  ): Boolean = matchesMediaPath(historyPath, video.path, video.uri)
+
+  internal fun matchesMediaPath(
+    source: String?,
+    path: String,
+    uri: Uri,
   ): Boolean {
-    if (historyPath.isNullOrBlank()) return false
-    val videoKeys = mediaIdentityKeys(video.path) + mediaIdentityKeys(video.uri.toString())
-    return mediaIdentityKeys(historyPath).any(videoKeys::contains)
+    if (source.isNullOrBlank()) return false
+    val uriString = uri.toString()
+    if (source == path || source == uriString) return true
+    val mediaKeys = mediaIdentityKeys(path) + mediaIdentityKeys(uriString)
+    return mediaIdentityKeys(source).any(mediaKeys::contains)
   }
 
   private fun historyIdentityKeys(path: String): Set<String> =
@@ -196,25 +333,6 @@ object RecentlyPlayedOps {
   fun localPathForKey(key: String): String = mediaStoreRow(key)?.path ?: key
 
   suspend fun getRecentlyPlayedCount(): Int = repository.getRecentlyPlayedCount()
-
-  @OptIn(ExperimentalCoroutinesApi::class)
-  fun observeLastPlayedPath(): Flow<String?> =
-    repository
-      .observeLastPlayedForHighlight()
-      .mapLatest { entity ->
-        val path = entity?.filePath
-        val mediaStoreRow = path?.let { mediaStoreRow(it) }
-        if (path.isNullOrEmpty()) {
-          null
-        } else if (mediaStoreRow != null) {
-          if (mediaStoreRow.exists) mediaStoreRow.path ?: path else null
-        } else if (fileExists(path)) {
-          path
-        } else {
-          null
-        }
-      }.distinctUntilChanged()
-      .flowOn(Dispatchers.IO)
 
   suspend fun removeVideoHistory(video: Video) =
     withContext(Dispatchers.IO) {

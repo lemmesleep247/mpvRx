@@ -631,9 +631,9 @@
   <string name="player_sheets_filters_hue">Hue</string>
   <string name="player_sheets_filters_sharpness">Sharpness</string>
   <string name="player_sheets_filters_warning">Some filters may not work on your current video driver</string>
-  <string name="player_sheets_speed_make_default">Make default speed</string>
   <string name="player_speed_decrease">Decrease playback speed</string>
   <string name="player_speed_increase">Increase playback speed</string>
+  <string name="player_speed_reset">Reset playback speed to 1.0x</string>
   <string name="music_play_all">Play all</string>
   <string name="player_sheets_decoder_formatted" formatted="false">%s (%s)</string>
   <string name="numeric_chooser_value_too_big">Value too big</string>
@@ -690,6 +690,8 @@
   <!-- Background Playback -->
   <string name="pref_ignore_audio_focus_title">Ignore audio focus</string>
   <string name="pref_ignore_audio_focus_summary">Keep audio and video playing alongside other apps without pausing or lowering volume</string>
+  <string name="pref_audio_keep_on_task_removed_title">Keep music playing when removed from Recents</string>
+  <string name="pref_audio_keep_on_task_removed_summary">Music and audiobooks continue in the background after swiping mpvRx away from Recents. Videos still stop</string>
   <string name="pref_video_background_playback_title">Video Player Background Playback</string>
   <string name="pref_video_background_playback_summary">Keep videos playing when you go Home, switch apps or turn off the screen. Long-press the background button in the player to do this once.</string>
   <string name="pref_video_background_on_back_title">Back keeps the video playing</string>
@@ -765,12 +767,10 @@
   <string name="notification_channel_description">Media playback controls</string>
   <string name="notification_playing">Playing</string>
   <string name="notification_add_to_favorites">Add to Favorites</string>
-  <string name="notification_saved_to_favorites">Saved to Favorites</string>
   <string name="notification_close">Close</string>
   <string name="notification_repeat_off">Repeat off</string>
   <string name="notification_repeat_all">Repeat all</string>
   <string name="notification_repeat_one">Repeat one</string>
-  <string name="notification_playback_progress">%1$s elapsed - %2$s remaining</string>
   <string name="notification_button_repeat_shuffle">Repeat and shuffle</string>
   <string name="notification_button_favorite">Favorite</string>
   <string name="notification_button_rewind">Rewind</string>
@@ -929,7 +929,6 @@
   <string name="pref_player_controls_drawer_title">Controls drawer</string>
   <string name="pref_player_controls_drawer_summary">Display edge handle to drag open the controls panel</string>
   <string name="player_settings_title">Player settings</string>
-  <string name="player_settings_open">Open player settings</string>
   <string name="player_settings_close">Close player settings</string>
   <string name="player_settings_search">Search player settings</string>
   <string name="player_settings_clear_search">Clear search</string>
@@ -1272,6 +1271,10 @@
   <string name="ui_search_audio">Search audio…</string>
   <string name="ui_play_recent_or_first_audio">Play recent or first audio</string>
   <string name="ui_play_recent_or_first_video">Play recent or first video</string>
+  <string name="ui_resume_last_audio">Resume last audio</string>
+  <string name="ui_no_recent_audio">No recently played audio</string>
+  <string name="ui_no_recent_video">No recently played video</string>
+  <string name="ui_quick_play_direct_hint">Tap to play all songs, hold to resume the last audio</string>
   <string name="ui_add_button">Add button</string>
   <string name="compressor_start_batch">Start Batch Compression</string>
   <string name="compressor_start">Start Compression</string>
@@ -1668,6 +1671,10 @@
   <string name="ui_recents">Recents</string>
   <string name="ui_playlists">Playlists</string>
   <string name="ui_songs">Songs</string>
+  <string name="music_locate_now_playing">Locate now playing</string>
+  <string name="music_now_playing_not_in_library">The current song is not in your local music library.</string>
+  <string name="music_now_playing_not_in_folders">The current song is not in an available music folder.</string>
+  <string name="music_now_playing_not_in_folder">The current song is not in this folder.</string>
   <string name="music_metadata_autofill">Auto-fill metadata</string>
   <string name="music_metadata_autofill_explanation">Search Apple Music using the title and artist below. Review the match before filling missing details in your library. The original file is unchanged.</string>
   <string name="music_metadata_find">Find matches</string>
@@ -1989,7 +1996,6 @@
   <string name="ytdlp_cookies_import_retry">Import cookies and retry</string>
   <string name="ytdlp_cookies_invalid">Choose a Netscape cookies.txt file with unexpired YouTube cookies, no larger than 1 MiB.</string>
   <string name="ytdlp_cookies_import_failed">Could not update cookies. Check file access and try again.</string>
-  <string name="ytdlp_cookies_config_owned">mpv.conf or custom yt-dlp options control cookies. Update those options before retrying.</string>
   <string name="ui_aspect_ratio">Aspect Ratio</string>
   <string name="ui_presets">Presets</string>
   <string name="ui_add_custom_ratio_e_g_16_9">Add Custom Ratio (e.g. 16:9)</string>
