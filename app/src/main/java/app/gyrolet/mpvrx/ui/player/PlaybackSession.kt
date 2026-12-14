@@ -38,6 +38,7 @@ import app.gyrolet.mpvrx.ui.components.AppToast
 import app.gyrolet.mpvrx.ui.player.ytdlp.YtdlpCookies
 import app.gyrolet.mpvrx.utils.logging.Log
 import app.gyrolet.mpvrx.utils.media.HttpUtils
+import app.gyrolet.mpvrx.utils.media.VideoCodecSupportInspector
 import `is`.xyz.mpv.MPVLib
 import `is`.xyz.mpv.MPVNode
 import kotlinx.coroutines.CancellationException
@@ -158,6 +159,9 @@ class PlaybackProperty<T> internal constructor(
 object PlaybackSession : MPVLib.EventObserver {
   private const val TAG = "PlaybackSession"
   private const val MAIN_THREAD_READ_TIMEOUT_MS = 2_000L
+
+  // Repeated video decode failures in one generation before forcing software decoding (#1138).
+  private const val VIDEO_DECODE_FAILURES_BEFORE_SOFTWARE_FALLBACK = 2
   private const val SPATIAL_AUDIO_LABEL = "mpvrx-spatial"
 
   // Increase side/mid ratio without adding peak gain: each row's absolute weights sum to 1.
@@ -254,6 +258,25 @@ object PlaybackSession : MPVLib.EventObserver {
       text: String,
     ) {
       AppLogging.recordMpvMessage(prefix, level, text)
+      if (isVideoDecodeFailureLog(prefix, text)) {
+        // A decoder that fails per-frame while audio advances is a black screen with sound:
+        // count failures per generation and fall back to software decoding once, instead of
+        // dropping every video frame for the rest of the file (#1138).
+        val generation = fileGeneration ?: return
+        enqueue {
+          if (decodeFailureGeneration != generation) {
+            decodeFailureGeneration = generation
+            decodeFailureCount = 0
+          }
+          decodeFailureCount++
+          if (decodeFailureCount >= VIDEO_DECODE_FAILURES_BEFORE_SOFTWARE_FALLBACK &&
+            decodeFailureRecoveredGeneration != generation
+          ) {
+            recoverFromRepeatedVideoDecodeFailureLocked(generation)
+          }
+        }
+        return
+      }
       if (prefix != "ytdl_hook" ||
         level > MPVLib.MpvLogLevel.MPV_LOG_LEVEL_ERROR ||
         !YtdlpCookies.isAuthenticationError(text)
@@ -525,6 +548,16 @@ object PlaybackSession : MPVLib.EventObserver {
   // it applied, so a later file can restore the preferred decoder or adopt a user change (#1120).
   private var preferredHwdecForDolbyVisionGuard: String? = null
   private var downgradedHwdecForDolbyVisionGuard: String? = null
+
+  // Same preferred/downgraded tracking for the VP9 profile guard and the decode-failure
+  // watchdog below: both force software decoding ("no") for one file and restore the preferred
+  // decoder for the next. The VP9 guard runs before the Dolby Vision guard at FILE_LOADED, so a
+  // restore lands first and the DV guard simply re-adopts the restored value (#1138).
+  private var preferredHwdecForVp9Guard: String? = null
+  private var downgradedHwdecForVp9Guard: String? = null
+  private var decodeFailureGeneration = 0L
+  private var decodeFailureCount = 0
+  private var decodeFailureRecoveredGeneration = 0L
   private var defaultUserAgent: String? = null
   private var pendingPositionRestoreGeneration = 0L
   private var pendingPositionRestoreOverride: Pair<Long, PlaybackPositionRestoreOverride>? = null
@@ -1231,6 +1264,105 @@ object PlaybackSession : MPVLib.EventObserver {
     return false
   }
 
+  /**
+   * Some devices advertise a hardware VP9 MediaCodec that only implements Profile 0. mpv accepts
+   * a Profile 2 (10-bit) file at decoder init, the HAL then rejects every frame ("Unsupported or
+   * unknown profile" / "Error while decoding frame"), and playback continues black with audio
+   * because mpv's hwdec fallback only runs at init (#1138). When the selected track is VP9 with a
+   * profile no hardware decoder claims, decode that file in software and restore the preferred
+   * decoder for the next file. Runs before the Dolby Vision guard so its restore lands first.
+   */
+  private fun applyVp9ProfileHwdecGuardLocked() {
+    if (MpvConfigOverridePolicy.isOwnedByMpvConf("hwdec") || MediaCodecEmbed.isActive()) return
+    val currentHwdec = MPVLib.getPropertyString("hwdec")?.takeIf { it.isNotBlank() } ?: return
+    val trackedPreferred = preferredHwdecForVp9Guard
+    if (
+      trackedPreferred != null &&
+      currentHwdec != trackedPreferred &&
+      currentHwdec != downgradedHwdecForVp9Guard
+    ) {
+      // Decoder changed outside the guard since the last file (settings sheet, mpv.conf):
+      // adopt it as the preferred value instead of fighting the change on this file.
+      downgradedHwdecForVp9Guard = null
+      preferredHwdecForVp9Guard = currentHwdec
+    }
+    val preferredHwdec =
+      preferredHwdecForVp9Guard ?: currentHwdec.also { preferredHwdecForVp9Guard = it }
+    if (selectedVp9TrackProfileUnsupportedLocked()) {
+      if (currentHwdec != "no") {
+        Log.i(
+          TAG,
+          "Hardware VP9 decoder does not support this file's profile: decoding in software for this file",
+        )
+        MPVLib.setPropertyString("hwdec", "no")
+        downgradedHwdecForVp9Guard = "no"
+      }
+    } else if (
+      downgradedHwdecForVp9Guard != null &&
+      currentHwdec == downgradedHwdecForVp9Guard
+    ) {
+      MPVLib.setPropertyString("hwdec", preferredHwdec)
+      downgradedHwdecForVp9Guard = null
+    }
+  }
+
+  private fun selectedVp9TrackProfileUnsupportedLocked(): Boolean {
+    val vid = MPVLib.getPropertyString("vid")?.toIntOrNull()?.takeIf { it > 0 } ?: return false
+    val trackCount = MPVLib.getPropertyInt("track-list/count") ?: return false
+    for (index in 0 until trackCount) {
+      if (MPVLib.getPropertyInt("track-list/$index/id") != vid) continue
+      if (MPVLib.getPropertyBoolean("track-list/$index/image") == true) return false
+      val codec = MPVLib.getPropertyString("track-list/$index/codec")?.lowercase()
+      if (codec != "vp9" && codec != "vp09") return false
+      // codec-profile reads like "Profile 2"; keep the digit run, fall back to the hardware
+      // pixel format (a 10-bit surface format means Profile 2) when mpv reports no profile.
+      val profile =
+        MPVLib.getPropertyString("track-list/$index/codec-profile")
+          ?.filter { it.isDigit() }
+          ?.toIntOrNull()
+          ?: if ((MPVLib.getPropertyString("video-params/hw-pixelformat") ?: "").contains("10")) 2 else 0
+      return !VideoCodecSupportInspector.hardwareSupportsVp9Profile(profile)
+    }
+    return false
+  }
+
+  /**
+   * Reactive safety net for HALs that claim profile support they do not deliver (#1138): repeated
+   * video decode failures in one generation force software decoding for the rest of the file.
+   * Runs under [nativeLock] from the serialized native-event queue. Mirrors the VP9 guard's
+   * preferred/downgraded tracking so the next file restores the preferred decoder.
+   */
+  private fun recoverFromRepeatedVideoDecodeFailureLocked(generation: Long) {
+    val current = _state.value
+    if (current.generation != generation ||
+      current.phase !in setOf(PlaybackPhase.LOADING, PlaybackPhase.READY, PlaybackPhase.BACKGROUND)
+    ) {
+      return
+    }
+    if (MpvConfigOverridePolicy.isOwnedByMpvConf("hwdec") || MediaCodecEmbed.isActive()) return
+    val hwdec = MPVLib.getPropertyString("hwdec")?.takeIf { it.isNotBlank() } ?: return
+    if (hwdec == "no") return
+    decodeFailureRecoveredGeneration = generation
+    if (hwdec != downgradedHwdecForVp9Guard) {
+      preferredHwdecForVp9Guard = hwdec
+    }
+    downgradedHwdecForVp9Guard = "no"
+    Log.i(TAG, "Video decoder failing repeatedly: decoding in software for the rest of this file")
+    MPVLib.setPropertyString("hwdec", "no")
+  }
+
+  /** Log signatures of a video decoder rejecting frames instead of decoding them (#1138). */
+  private fun isVideoDecodeFailureLog(
+    prefix: String,
+    text: String,
+  ): Boolean =
+    (prefix == "vd" && text.contains("Error while decoding frame")) ||
+      (
+        prefix.startsWith("ffmpeg/video") &&
+          text.contains("mediacodec") &&
+          text.contains("Unsupported or unknown profile")
+        )
+
   fun isRendererReadyFor(owner: Any): Boolean =
     nativeLock.withLock { rendererOutputReady && _state.value.surfaceAttached && attachedSurfaceOwner === owner }
 
@@ -1691,6 +1823,48 @@ object PlaybackSession : MPVLib.EventObserver {
   fun clearQueue() {
     replaceQueue(emptyList(), -1)
   }
+
+  /**
+   * Upgrades queued items in place (matched by original URI) with backfilled metadata:
+   * titles for every item, and the canonical local-path stable id for items that are not
+   * current. Queue entry ids, current index, and shuffle order stay as they are, so the
+   * backfill cannot reshuffle the queue; the current item's stable id is never touched,
+   * so it cannot look like an item change to playback observers either. Returns true when
+   * at least one item changed.
+   */
+  internal fun enrichQueueItemTitles(resolvedByUri: Map<String, ResolvedUriMetadata>): Boolean =
+    nativeLock.withLock {
+      val queue = _queue.value
+      if (queue.items.isEmpty() || resolvedByUri.isEmpty()) return@withLock false
+      var changed = false
+      val items =
+        queue.items.mapIndexed { index, item ->
+          val metadata = resolvedByUri[item.originalUri]
+          if (metadata == null) {
+            item
+          } else {
+            val title =
+              metadata.title?.takeIf { it.isNotBlank() }
+                ?: metadata.localPath?.substringAfterLast('/')?.takeIf { it.isNotBlank() }
+            val stableId =
+              if (index != queue.currentIndex) {
+                metadata.localPath?.let(PlaybackIdentity::forLocalPath) ?: item.stableId
+              } else {
+                item.stableId
+              }
+            if ((title != null && title != item.title) || stableId != item.stableId) {
+              changed = true
+              item.copy(title = title ?: item.title, stableId = stableId)
+            } else {
+              item
+            }
+          }
+        }
+      if (!changed) return@withLock false
+      _queue.value = queue.copy(items = items)
+      updateState { it.copy(currentItem = _queue.value.currentItem) }
+      true
+    }
 
   fun moveQueueItem(
     from: Int,
@@ -2243,16 +2417,15 @@ object PlaybackSession : MPVLib.EventObserver {
       true
     }
 
-  fun commandNode(vararg command: String): MPVNode? {
-    val prepared =
-      withCore(null) {
-        if (MpvConfigOverridePolicy.shouldSuppress(command)) return@withCore null
-        val preparedCommand = prepareSeekCommandLocked(command)
-        if (handleAmbientShaderCommandLocked(preparedCommand)) return@withCore null
-        preparedCommand
-      } ?: return null
-    return MPVLib.commandNode(*prepared)
-  }
+  fun commandNode(vararg command: String): MPVNode? =
+    withCore(null) {
+      if (MpvConfigOverridePolicy.shouldSuppress(command)) return@withCore null
+      val preparedCommand = prepareSeekCommandLocked(command)
+      if (handleAmbientShaderCommandLocked(preparedCommand)) return@withCore null
+      // Native call must stay under nativeLock: releasing it between prepare and execute let a
+      // concurrent core destroy/recreate free the handle underneath mpv_command_node (#1134).
+      MPVLib.commandNode(*preparedCommand)
+    }
 
   /** 0 = Off, 1..7 = stats.lua pages, 8 = Console, 9 = mpv's keyboard-only page 0. */
   fun setStatisticsPage(page: Int) {
@@ -2908,6 +3081,24 @@ object PlaybackSession : MPVLib.EventObserver {
   }
 
   /**
+   * Cache-only property reads for main-thread gesture/touch paths. These never call native, never
+   * block, and return null on a cache miss. Callers must register the property first (access
+   * [propString]/[propInt]/etc. once) so mpv observer events keep the cache populated. A touch
+   * handler must not make synchronous native reads: while the video output/surface is being
+   * reconfigured (e.g. an HDR colorspace change on some Samsung/Exynos devices) a native read
+   * racing the reconfiguration can fault inside libmpv (#1134).
+   */
+  fun getCachedPropertyString(property: String): String? = propString.cachedValue(property)
+
+  fun getCachedPropertyBoolean(property: String): Boolean? = propBoolean.cachedValue(property)
+
+  fun getCachedPropertyFloat(property: String): Float? = propFloat.cachedValue(property)
+
+  fun getCachedPropertyDouble(property: String): Double? = propDouble.cachedValue(property)
+
+  fun getCachedPropertyInt(property: String): Int? = propInt.cachedValue(property)
+
+  /**
    * The current item's source in a form that still resolves after this session ends.
    *
    * For SMB/FTP/WebDAV media mpv reports the *loopback proxy URL* through `path` — a random port plus
@@ -3520,6 +3711,7 @@ object PlaybackSession : MPVLib.EventObserver {
               )
             }
             propBoolean.emit("pause", appliedPaused)
+            applyVp9ProfileHwdecGuardLocked()
             applyDolbyVisionProfile7HwdecGuardLocked()
             restoreSuspendedVideoTrackLocked()
             applyDeferredVideoSelectionLocked()

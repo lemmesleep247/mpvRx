@@ -254,16 +254,6 @@
   <string name="pref_player_orientation_landscape">Landscape</string>
   <string name="pref_player_orientation_reverse_landscape">Reverse landscape</string>
   <string name="pref_player_orientation_sensor_landscape">Sensor landscape</string>
-  <string name="pref_player_display_frame_rate_title">Display frame rate</string>
-  <string name="pref_player_display_frame_rate_off">Off</string>
-  <string name="pref_player_display_frame_rate_off_summary">Never ask the display to change its refresh rate</string>
-  <string name="pref_player_display_frame_rate_match_seamless">Match content (seamless only)</string>
-  <string name="pref_player_display_frame_rate_match_seamless_summary">Switch refresh rate only when the change is seamless, so the screen never blanks</string>
-  <string name="pref_player_display_frame_rate_match_always">Match content always</string>
-  <string name="pref_player_display_frame_rate_match_always_summary">Allow a brief black screen when the refresh rate changes, for judder-free movies. Also needs the system Match content frame rate setting</string>
-  <string name="pref_player_display_frame_rate_highest">Highest display rate</string>
-  <string name="pref_player_display_frame_rate_highest_summary">Always prefer the highest refresh rate this display supports, in playback and browsing</string>
-  <string name="pref_player_display_frame_rate_device_summary">Media Performance Class %1$s · Display up to %2$s Hz</string>
   <string name="pref_player_save_position_on_quit">Save position on quit</string>
   <string name="pref_player_watched_threshold_title">Watched threshold</string>
   <string name="pref_player_watched_threshold_summary">Mark video as watched when playback reaches %d%%</string>
@@ -435,6 +425,8 @@
   <string name="pref_audio_ambient_mode_summary">Cover-based background colors. Hidden while the visualizer is active.</string>
   <string name="pref_audio_wavy_seekbar_title">Wavy seekbar</string>
   <string name="pref_audio_wavy_seekbar_summary">Display multi-layer fluid wavy visualizer animation above the seekbar</string>
+  <string name="pref_audio_volume_slider_title">Volume slider</string>
+  <string name="pref_audio_volume_slider_summary">Show a system volume slider in the music player controls</string>
   <string name="pref_audio_channels">Audio channels</string>
   <string name="pref_audio_channels_auto">Auto</string>
   <string name="pref_audio_channels_auto_safe">Auto Safe</string>
@@ -1290,6 +1282,7 @@
   <string name="compressor_start">Start Compression</string>
   <string name="pref_add_language">Add Language</string>
   <string name="player_hdr_shaders_unavailable">HDR Toys shaders unavailable</string>
+  <string name="player_anime4k_unavailable">Anime4K shaders unavailable</string>
   <string name="player_ambience_on">Ambience Mode: ON</string>
   <string name="player_ambience_off">Ambience Mode: OFF</string>
   <string name="player_ambient_battery_saver_on">Ambient: Battery Saver ON</string>
@@ -2382,10 +2375,6 @@
   <string name="pref_codecs_decoders_summary">%1$d Hardware • %2$d Software Decoders</string>
   <string name="pref_codecs_banner_title">Hardware vs. Software Decoding</string>
   <string name="pref_codecs_banner_desc">Hardware decoding uses less power. Software decoding can increase heat and battery use.</string>
-  <string name="pref_codecs_perf_class_summary">Media Performance Class %1$s · Display up to %2$s Hz</string>
-  <string name="pref_codecs_guaranteed_point">Guaranteed: %s</string>
-  <string name="pref_codecs_performance_points">Guaranteed performance points:</string>
-  <string name="pref_codecs_no_performance_points">Not reported by this device</string>
   <string name="pref_codecs_core_title">Core Video Codecs Status</string>
   <string name="pref_codecs_search_placeholder">Search codec name, format, or MIME...</string>
   <string name="pref_codecs_filter_all">All (%d)</string>
@@ -2419,10 +2408,11 @@
   <string name="instrumental">Instrumental</string>
   <string name="lyrics_source_embedded">Embedded</string>
   <string name="lyrics_source_online">Online</string>
-  <string name="lyrics_source_local">Local (.lrc)</string>
+  <string name="lyrics_source_local">Local (.lrc/.ttml)</string>
   <string name="lyrics_source_edited">Saved edits</string>
   <string name="lyrics_editor_title">Edit lyrics</string>
   <string name="lyrics_sync_timing">Sync timing</string>
+  <string name="lyrics_jump_to_current_line">Jump to current line</string>
   <string name="lyrics_editor_instructions">Edit lines, select a line, and tap Set time as the song plays. Set time advances to the next line.</string>
   <string name="lyrics_editor_storage">Saved only in MpvRX. Your audio file is not modified.</string>
   <string name="lyrics_editor_line">Line %1$d</string>
@@ -3434,6 +3424,8 @@
   <string name="player_skip_preview">Skip preview</string>
   <string name="player_skip_automatic">%1$s (automatic)</string>
   <string name="lua_editor_title">Script editor</string>
+  <string name="lyrics_fullscreen_enter">Enter lyrics fullscreen</string>
+  <string name="lyrics_fullscreen_exit">Exit lyrics fullscreen</string>
   <string name="lua_editor_fullscreen">Fullscreen editor</string>
   <string name="lua_editor_exit_fullscreen">Exit fullscreen</string>
   <string name="lua_editor_discard_title">Discard unsaved changes?</string>

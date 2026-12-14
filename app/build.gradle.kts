@@ -61,7 +61,7 @@ val sideloadDistributions = setOf("standard", "noVulkan", "fongmi")
 // AGP cannot build an app bundle while ABI splits produce multiple APKs (issuetracker 402800800).
 val isBundleBuild =
   gradle.startParameter.taskNames.any { it.substringAfterLast(':').startsWith("bundle") }
-val releaseVersionCode = 307
+val releaseVersionCode = 308
 val versionCodeBandSize = 10_000
 val stableVersionCode = releaseVersionCode * versionCodeBandSize + (versionCodeBandSize - 1)
 val ciUpdateBaseCode =
@@ -109,7 +109,7 @@ android {
     targetSdk = 36
     // Stable occupies the top of its version band.
     versionCode = stableVersionCode
-    versionName = "3.3.0"
+    versionName = "3.4.0"
 
     vectorDrawables {
       useSupportLibrary = true
@@ -307,6 +307,10 @@ androidComponents {
 
     // Play Console requires a fresh code for each uploaded commit. Both the APK and AAB
     // use the same history-derived code; rebuilding a commit keeps its identity stable.
+    // A re-release must therefore be built from a NEWER commit: republishing the same
+    // commit reproduces the identical code, which Play shadows/rejects as a duplicate.
+    // Upload only the .aab to Play Console (the universal APK of the same build carries
+    // the same code and targeting and would be shadowed by the bundle's splits).
     val isPlayStoreRelease =
       variant.buildType == "release" &&
         variant.productFlavors.any { (dimension, flavor) ->
@@ -409,9 +413,6 @@ dependencies {
   implementation(libs.bundles.compose.navigation3)
   implementation(libs.androidx.appcompat)
   implementation(libs.androidx.core.ktx)
-  // Media Performance Class queries (framework value with Play services data where available).
-  implementation(libs.androidx.core.performance)
-  implementation(libs.androidx.core.performance.play.services)
   implementation(libs.androidx.work.runtime)
   implementation(libs.androidx.core.splashscreen)
   implementation(libs.kmp.vibrate)
@@ -480,6 +481,7 @@ dependencies {
   implementation(libs.libarchive.android)
   implementation(libs.nanohttpd)
   implementation(libs.reorderable)
+  implementation(libs.lazycolumnscrollbar)
   implementation(libs.androidx.biometric)
   implementation(libs.telephoto.zoomable)
   implementation(libs.haze.blur)

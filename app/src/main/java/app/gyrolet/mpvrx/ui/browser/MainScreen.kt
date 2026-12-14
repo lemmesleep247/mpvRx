@@ -44,7 +44,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.union
@@ -248,7 +247,6 @@ object MainScreen : Screen, TvEdgeToEdgeScreen {
     val animSpeed by playerPreferences.animationSpeed.collectAsState()
     val duration = navigationDurationMillis(animSpeed)
     val reduceMotion = AppMotion.shouldReduceMotion()
-    var persistentSelectedTab by rememberSaveable { mutableStateOf(MainTab.HOME) }
     val mediaServerPreferences = koinInject<MediaServerPreferences>()
     val musicSourceProvider by mediaServerPreferences.musicSourceProvider.collectAsState()
     val musicLibraryViewModel: MusicLibraryViewModel =
@@ -295,6 +293,10 @@ object MainScreen : Screen, TvEdgeToEdgeScreen {
         )
       }
     val navigationTabs = visibleTabs.takeIf { it.size > 1 }.orEmpty()
+    // Fresh starts open on the first tab in the user's order; a tab the user has actually
+    // visited is restored across recreation via rememberSaveable.
+    var persistentSelectedTab by
+      rememberSaveable { mutableStateOf(visibleTabs.firstOrNull() ?: MainTab.HOME) }
     val isTelevision =
       app.gyrolet.mpvrx.utils.device.DeviceFormFactor.isTelevision(
         androidx.compose.ui.platform.LocalContext.current,
@@ -566,7 +568,8 @@ object MainScreen : Screen, TvEdgeToEdgeScreen {
       onCancel = { settleTabBack() },
       onBack = {
         settleTabBack()
-        onTabSelected(MainTab.HOME)
+        // Back returns to the root tab (first in the user's order), whichever tab that is.
+        onTabSelected(visibleTabs.firstOrNull() ?: MainTab.HOME)
       },
     )
     // TV: Back from page content first moves focus to the side rail (NuvioTV behaviour); once the
@@ -1017,7 +1020,9 @@ object MainScreen : Screen, TvEdgeToEdgeScreen {
                       if (legacyNavigationBar) {
                         WindowInsets(0)
                       } else {
-                        WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)
+                        WindowInsets.systemBars
+                          .union(WindowInsets.displayCutout)
+                          .only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)
                       },
                     ).padding(
                       top = 24.dp,
@@ -1032,14 +1037,18 @@ object MainScreen : Screen, TvEdgeToEdgeScreen {
                     modifier = Modifier.fillMaxWidth(),
                   )
                 } else {
+                  val canPlaceMiniPlayerBeside =
+                    isMiniPlayerVisible &&
+                      !(isDualPaneFolderSelected && selectedTab == MainTab.HOME) &&
+                      NavigationBarState.canPlaceMiniPlayerBesideNavigation(maxWidth)
                   val horizontalMargin by animateDpAsState(
                     targetValue =
-                      if (NavigationBarState.isMiniPlayerDocked) {
+                      if (NavigationBarState.isMiniPlayerDocked || canPlaceMiniPlayerBeside) {
                         NavigationBarState.floatingBarSpacing
                       } else {
                         NavigationBarState.navigationPillMaxMargin - 30.dp * NavigationBarState.navLabelVisibility
                       },
-                    animationSpec = tween(300, easing = NavigationBarEasing),
+                    animationSpec = if (reduceMotion) snap() else tween(300, easing = NavigationBarEasing),
                     label = "navigation_margin",
                   )
                   val centerFraction =
@@ -1048,10 +1057,15 @@ object MainScreen : Screen, TvEdgeToEdgeScreen {
                         when {
                           isDualPaneFolderSelected && selectedTab == MainTab.HOME -> 0.2f
                           NavigationBarState.isMiniPlayerDocked -> 0.5f
-                          isMiniPlayerVisible && NavigationBarState.canPlaceMiniPlayerBesideNavigation(maxWidth) -> 0f
+                          canPlaceMiniPlayerBeside -> 0f
                           else -> 0.5f
                         },
-                      animationSpec = tween(duration, easing = FastOutSlowInEasing),
+                      animationSpec =
+                        if (reduceMotion) {
+                          snap()
+                        } else {
+                          tween(navigationDurationMillis(animSpeed, 320), easing = NavigationBarEasing)
+                        },
                       label = "pill_alignment",
                     )
 
@@ -1582,8 +1596,11 @@ private const val TV_TAB_FOCUS_ATTEMPTS = 6
 private const val TV_TAB_FOCUS_RETRY_MS = 100L
 
 /**
- * Bottom-navigation tab order. Home is the permanent root so Back never exits directly from another
- * tab. The Profile tab absorbs Recents, Playlists and Snapshots, which stay reachable from inside it.
+ * Bottom-navigation tab order: the stored [order] is honored as-is (the user can place any tab,
+ * including Home, first), with tabs missing from the stored order appended in their default
+ * positions. The first tab is the root/default destination: Back returns to it instead of
+ * exiting, and a fresh start opens on it. The Profile tab absorbs Recents, Playlists and
+ * Snapshots, which stay reachable from inside it.
  */
 internal fun mainNavigationTabs(
   showMusic: Boolean,
@@ -1601,10 +1618,7 @@ internal fun mainNavigationTabs(
       if (showProfile) add(MainScreen.MainTab.PROFILE)
     }
   val byName = available.associateBy { it.name }
-  return listOf(MainScreen.MainTab.HOME) +
-    (order.mapNotNull(byName::get) + available)
-      .distinct()
-      .filterNot { it == MainScreen.MainTab.HOME }
+  return (order.mapNotNull(byName::get) + available).distinct()
 }
 
 // Content clearance above the visible app bars, excluding system insets.
