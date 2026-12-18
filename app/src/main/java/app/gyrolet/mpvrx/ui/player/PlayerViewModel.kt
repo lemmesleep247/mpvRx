@@ -5717,7 +5717,11 @@ class PlayerViewModel(
   }
 
   private fun refreshChapterDerivedSegments(chapters: List<dev.vivvvek.seeker.Segment>) {
-    if (!playerPreferences.detectIntroOutroFromChapters.get()) {
+    if (!playerPreferences.detectIntroOutroFromChapters.get() ||
+      PlaybackSession.state.value.currentItem?.let {
+        it.isDefinitelyAudioOnly() && it.audiobook == null
+      } == true
+    ) {
       chapterDerivedSegments = emptyList()
       mergeSkipSegments()
       return
@@ -7193,7 +7197,7 @@ class PlayerViewModel(
 
   fun handleMediaPrevious(useQueue: Boolean = false) {
     when (gesturePreferences.mediaPreviousGesture.get()) {
-      SingleActionGesture.Seek -> if (useQueue) playPrevious() else leftSeek()
+      SingleActionGesture.Seek -> if (useQueue) playPreviousTrack() else leftSeek()
       SingleActionGesture.PlayPause -> pauseUnpause()
       SingleActionGesture.Custom ->
         viewModelScope.launch(Dispatchers.IO) {
@@ -7223,7 +7227,7 @@ class PlayerViewModel(
 
   fun handleMediaNext(useQueue: Boolean = false) {
     when (gesturePreferences.mediaNextGesture.get()) {
-      SingleActionGesture.Seek -> if (useQueue) playNext() else rightSeek()
+      SingleActionGesture.Seek -> if (useQueue) playNextTrack() else rightSeek()
       SingleActionGesture.PlayPause -> pauseUnpause()
       SingleActionGesture.Custom ->
         viewModelScope.launch(Dispatchers.IO) {
@@ -8103,6 +8107,14 @@ class PlayerViewModel(
 
   fun playPrevious() {
     host?.playPreviousQueueItem()
+  }
+
+  fun playNextTrack() {
+    if (!PlaybackSession.stepAudioChapter(next = true)) playNext()
+  }
+
+  fun playPreviousTrack() {
+    if (!PlaybackSession.stepAudioChapter(next = false)) playPrevious()
   }
 
   // ==================== Repeat and Shuffle ====================

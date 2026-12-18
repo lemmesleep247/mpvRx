@@ -993,28 +993,11 @@ object SearchablePreferences {
           screen = DecoderPreferencesScreen,
         ),
       )
-      add(
-        SearchablePreference(
-          titleRes = R.string.pref_decoder_debanding_title,
-          keywords = listOf("deband", "banding", "gradient", "visual", "quality"),
-          category = "Decoder",
-          screen = DecoderPreferencesScreen,
-        ),
-      )
-      add(
-        SearchablePreference(
-          titleRes = R.string.pref_decoder_yuv420p_title,
-          summaryRes = R.string.pref_decoder_yuv420p_summary,
-          keywords = listOf("yuv420p", "chroma", "subsampling", "format", "compatibility"),
-          category = "Decoder",
-          screen = DecoderPreferencesScreen,
-        ),
-      )
       if (app.gyrolet.mpvrx.BuildConfig.MPV_SUPPORTS_DOLBY_VISION_DIRECT) {
         add(
           SearchablePreference(
             titleRes = R.string.pref_decoder_dolby_vision_title,
-            summaryRes = R.string.pref_decoder_dovi_recommended,
+            summaryRes = R.string.pref_decoder_dolby_vision_summary,
             keywords =
               listOf(
                 "dv",
@@ -1034,15 +1017,24 @@ object SearchablePreferences {
             screen = DecoderPreferencesScreen,
           ),
         )
-        add(
-          SearchablePreference(
-            titleRes = R.string.pref_decoder_vulkan_import_title,
-            keywords = listOf("vulkan", "aimagereader", "mediacodec", "import", "compute", "fragment", "direct"),
-            category = "Decoder",
-            screen = DecoderPreferencesScreen,
-          ),
-        )
       }
+      add(
+        SearchablePreference(
+          titleRes = R.string.pref_decoder_debanding_title,
+          keywords = listOf("deband", "banding", "gradient", "visual", "quality"),
+          category = "Decoder",
+          screen = DecoderPreferencesScreen,
+        ),
+      )
+      add(
+        SearchablePreference(
+          titleRes = R.string.pref_decoder_yuv420p_title,
+          summaryRes = R.string.pref_decoder_yuv420p_summary,
+          keywords = listOf("yuv420p", "chroma", "subsampling", "format", "compatibility"),
+          category = "Decoder",
+          screen = DecoderPreferencesScreen,
+        ),
+      )
       add(
         SearchablePreference(
           titleRes = R.string.pref_anime4k_title,
@@ -2141,6 +2133,14 @@ object SearchablePreferences {
         SearchEntrySpec(
           R.string.pref_audio_immersive_artwork_title,
           listOf("audio", "music", "immersive", "artwork", "album", "cover", "background"),
+        ),
+        SearchEntrySpec(
+          R.string.pref_audio_swipe_artwork_to_seek_title,
+          listOf("audio", "music", "swipe", "gesture", "seek", "artwork", "cover"),
+        ),
+        SearchEntrySpec(
+          R.string.pref_audio_tap_artwork_side_to_seek_title,
+          listOf("audio", "music", "tap", "gesture", "seek", "artwork", "cover"),
         ),
         SearchEntrySpec(
           R.string.pref_audio_wavy_seekbar_title,

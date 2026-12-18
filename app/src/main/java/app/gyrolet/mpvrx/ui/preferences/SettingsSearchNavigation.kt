@@ -198,10 +198,10 @@ private val settingsSearchListAnchors: Map<Screen, List<SettingsSearchListAnchor
         SettingsSearchListAnchor(titleRes = R.string.pref_decoder_mediacodec_embed_title, itemIndex = 1),
         SettingsSearchListAnchor(titleRes = R.string.pref_decoder_gpu_next_title, itemIndex = 1),
         SettingsSearchListAnchor(titleRes = R.string.pref_decoder_vulkan_experimental_title, itemIndex = 1),
+        SettingsSearchListAnchor(titleRes = R.string.pref_decoder_dolby_vision_title, itemIndex = 1),
         SettingsSearchListAnchor(titleRes = R.string.pref_decoder_debanding_title, itemIndex = 1),
         SettingsSearchListAnchor(titleRes = R.string.pref_decoder_yuv420p_title, itemIndex = 1),
         SettingsSearchListAnchor(titleRes = R.string.pref_anime4k_title, itemIndex = 1),
-        SettingsSearchListAnchor(titleRes = R.string.pref_decoder_dolby_vision_title, itemIndex = 2),
       ),
     AudioPreferencesScreen to
       listOf(
@@ -212,6 +212,8 @@ private val settingsSearchListAnchors: Map<Screen, List<SettingsSearchListAnchor
         SettingsSearchListAnchor(titleRes = R.string.pref_audio_dual_pane_for_tablet_title, itemIndex = 5),
         SettingsSearchListAnchor(titleRes = R.string.pref_audio_ambient_mode_title, itemIndex = 5),
         SettingsSearchListAnchor(titleRes = R.string.pref_audio_immersive_artwork_title, itemIndex = 5),
+        SettingsSearchListAnchor(titleRes = R.string.pref_audio_swipe_artwork_to_seek_title, itemIndex = 5),
+        SettingsSearchListAnchor(titleRes = R.string.pref_audio_tap_artwork_side_to_seek_title, itemIndex = 5),
         SettingsSearchListAnchor(titleRes = R.string.pref_audio_wavy_seekbar_title, itemIndex = 5),
         SettingsSearchListAnchor(titleRes = R.string.pref_audio_high_quality_artwork_title, itemIndex = 5),
         SettingsSearchListAnchor(titleRes = R.string.pref_audio_animated_artwork_title, itemIndex = 5),

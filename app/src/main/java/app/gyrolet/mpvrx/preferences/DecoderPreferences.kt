@@ -31,25 +31,46 @@ class DecoderPreferences(
   val hdrScreenMode = preferenceStore.getEnum("hdr_screen_mode", HdrScreenMode.defaultMode)
   val lastHdrMode = preferenceStore.getEnum("hdr_last_selected_mode", HdrScreenMode.defaultMode)
 
-  // Keep old custom combinations until the user picks a preset; no fresh install exposes Legacy.
+  // Older builds stored the per-option settings, a mode preset, or a single
+  // Dolby Vision toggle. Seed FongMi's output policy from whichever choice a
+  // device already made; the policy is the source of truth after this.
   private val previousDolbyVisionOptions =
-    DolbyVisionOptions(
-      direct = preferenceStore.getBoolean("dolby_vision_direct", false).get(),
-      profile7 = preferenceStore.getEnum("dovi_profile7", DolbyVisionProfile7.Automatic).get(),
-      fel = preferenceStore.getEnum("dovi_fel", DolbyVisionFel.Off).get(),
-    )
+    when (preferenceStore.getString("dolby_vision_mode", "").get()) {
+      "Direct" -> DolbyVisionOptions(direct = true)
+      "Hdr10" -> DolbyVisionOptions(profile7 = DolbyVisionProfile7.Hdr10)
+      "Automatic" -> DolbyVisionOptions()
+      else ->
+        DolbyVisionOptions(
+          direct = preferenceStore.getBoolean("dolby_vision_direct", false).get(),
+          profile7 = preferenceStore.getEnum("dovi_profile7", DolbyVisionProfile7.Automatic).get(),
+          fel = preferenceStore.getEnum("dovi_fel", DolbyVisionFel.Off).get(),
+        )
+    }
 
-  internal val dolbyVision =
-    preferenceStore.getEnum(
-      "dolby_vision_mode",
-      DolbyVisionMode.entries.firstOrNull { it.options == previousDolbyVisionOptions } ?: DolbyVisionMode.Legacy,
-    )
+  private val initialDolbyVisionPolicy =
+    if (preferenceStore.getAll().containsKey("dolby_vision")) {
+      // The single toggle's "on" asked for the best supported path (Automatic) and
+      // "off" kept every track on the configured output (AssumeUnsupported).
+      if (preferenceStore.getBoolean("dolby_vision", false).get()) {
+        DolbyVisionOutputPolicy.Automatic
+      } else {
+        DolbyVisionOutputPolicy.AssumeUnsupported
+      }
+    } else if (previousDolbyVisionOptions.direct) {
+      DolbyVisionOutputPolicy.AssumeSupported
+    } else if (previousDolbyVisionOptions.profile7 == DolbyVisionProfile7.Hdr10) {
+      DolbyVisionOutputPolicy.AssumeUnsupported
+    } else {
+      DolbyVisionOutputPolicy.Automatic
+    }
 
-  internal fun dolbyVisionOptions(mode: DolbyVisionMode = dolbyVision.get()): DolbyVisionOptions =
-    mode.options ?: previousDolbyVisionOptions
+  /** FongMi TV output policy: Auto / On / Off for Dolby Vision direct output. */
+  internal val dolbyVisionPolicy =
+    preferenceStore.getEnum("dolby_vision_policy", initialDolbyVisionPolicy)
 
-  /** FongMi build: how hardware-decoded frames are imported into Vulkan. */
-  val vulkanFrameImport = preferenceStore.getEnum("vulkan_frame_import", VulkanFrameImport.Auto)
+  internal fun dolbyVisionOptions(
+    policy: DolbyVisionOutputPolicy = dolbyVisionPolicy.get(),
+  ): DolbyVisionOptions = policy.options
 
   /** Boost SDR content into the HDR range when using the Linear HDR pipeline. */
   val boostSdrToHdr = preferenceStore.getBoolean("boost_sdr_to_hdr", true)

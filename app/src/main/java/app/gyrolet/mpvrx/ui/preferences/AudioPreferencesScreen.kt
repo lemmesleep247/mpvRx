@@ -439,6 +439,36 @@ object AudioPreferencesScreen : ScrollableSettingsScreen {
                 )
 
                 PreferenceDivider()
+                val swipeArtworkToSeek by preferences.swipeArtworkToSeek.collectAsState()
+                SwitchPreference(
+                  modifier = Modifier.settingsSearchTarget(R.string.pref_audio_swipe_artwork_to_seek_title),
+                  value = swipeArtworkToSeek,
+                  onValueChange = { preferences.swipeArtworkToSeek.set(it) },
+                  title = { Text(stringResource(R.string.pref_audio_swipe_artwork_to_seek_title)) },
+                  summary = {
+                    Text(
+                      stringResource(R.string.pref_audio_swipe_artwork_to_seek_summary),
+                      color = MaterialTheme.colorScheme.outline,
+                    )
+                  },
+                )
+
+                PreferenceDivider()
+                val tapArtworkSideToSeek by preferences.tapArtworkSideToSeek.collectAsState()
+                SwitchPreference(
+                  modifier = Modifier.settingsSearchTarget(R.string.pref_audio_tap_artwork_side_to_seek_title),
+                  value = tapArtworkSideToSeek,
+                  onValueChange = { preferences.tapArtworkSideToSeek.set(it) },
+                  title = { Text(stringResource(R.string.pref_audio_tap_artwork_side_to_seek_title)) },
+                  summary = {
+                    Text(
+                      stringResource(R.string.pref_audio_tap_artwork_side_to_seek_summary),
+                      color = MaterialTheme.colorScheme.outline,
+                    )
+                  },
+                )
+
+                PreferenceDivider()
                 val highQualityArtwork by preferences.highQualityArtwork.collectAsState()
                 SwitchPreference(
                   modifier = Modifier.settingsSearchTarget(R.string.pref_audio_high_quality_artwork_title),
