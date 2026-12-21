@@ -87,6 +87,8 @@
   <string name="pref_tree_flatten_depth_summary">सिंगल-चाइल्ड फोल्डर्स के लिए हर नेविगेशन स्टेप में %1$s छोड़े गए</string>
   <string name="toast_playback_load_failed">यह लिंक लोड नहीं हो सका</string>
     <string name="toast_press_back_again_to_exit">बाहर निकलने के लिए फिर से Back दबाएं</string>
+    <string name="toast_hwplus_requires_vulkan">HW+ के लिए Vulkan सक्षम करें</string>
+    <string name="toast_hwplus_unsupported_build">इस बिल्ड में HW+ उपलब्ध नहीं है</string>
   <string name="video_label_new">नया</string>
   <string name="video_label_watched">देखा गया</string>
   <string name="video_action_mark_watched">देखा गया चिह्नित करें</string><string name="video_action_mark_unwatched">नहीं देखा गया चिह्नित करें</string>
@@ -653,8 +655,8 @@
   <string name="pref_marker_provider_summary">IntroDB, TIDB, AniSkip, Anime Skip या SkipDB चुनें। Hybrid पहले मान्य परिणाम का उपयोग करता है।</string>
   <string name="pref_chapter_detect_title">चैप्टर टाइटल से इंट्रो/आउट्रो पहचानें</string>
   <string name="pref_chapter_detect_summary">opening/ending/credits जैसे चैप्टर नाम वेरिएंट का विश्लेषण करके स्किप मार्कर बनाएं</string>
-  <string name="pref_auto_skip_intro_title">इंट्रो ऑटो-स्किप करें</string>
-  <string name="pref_auto_skip_intro_summary">प्लेबैक के दौरान ओपनिंग मार्कर अपने आप स्किप करें</string>
+  <string name="pref_auto_skip_intro_title">इंट्रो और रिकैप अपने आप छोड़ें</string>
+  <string name="pref_auto_skip_intro_summary">चैप्टर या ऑनलाइन स्किप मार्कर वाले इंट्रो और रिकैप अपने आप छोड़ें।</string>
   <string name="pref_auto_skip_outro_title">आउट्रो ऑटो-स्किप करें</string>
   <string name="pref_auto_skip_outro_summary">प्लेबैक के दौरान एंडिंग मार्कर अपने आप स्किप करें</string>
   <string name="pref_section_display_controls">डिस्प्ले और कंट्रोल्स</string>

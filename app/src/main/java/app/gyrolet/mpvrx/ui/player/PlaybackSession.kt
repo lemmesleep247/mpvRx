@@ -579,6 +579,7 @@ object PlaybackSession : MPVLib.EventObserver {
   private var pendingPositionRestoreOverride: Pair<Long, PlaybackPositionRestoreOverride>? = null
   private var shutdownPositionRestore: Pair<String, PlaybackPositionRestoreOverride>? = null
   private var initialPositionGeneration = 0L
+  private var requestedStartPositionSeconds = 0.0
   private var playbackTransitionAudioGuardToken = 0L
   private var playbackTransitionAudioGuardPreviousMute: Boolean? = null
   private var playbackTransitionAudioGuardCanRestore = false
@@ -2208,6 +2209,7 @@ object PlaybackSession : MPVLib.EventObserver {
           )
         ) {
           MPVLib.setPropertyDouble("speed", speedBeforeAudiobook!!.toDouble())
+          propFloat.emit("speed", speedBeforeAudiobook!!)
         }
         speedBeforeAudiobook = null
       }
@@ -2265,6 +2267,7 @@ object PlaybackSession : MPVLib.EventObserver {
         } ?: 0L
       pendingPositionRestoreOverride = positionRestoreOverride?.let { generation to it }
       initialPositionGeneration = generation.takeIf { initialPosition != null } ?: 0L
+      requestedStartPositionSeconds = initialPosition ?: 0.0
       val holdForPositionRestore = pendingPositionRestoreGeneration == generation
       deferredVideoSelectionGeneration =
         generation.takeIf { deferVideoSelectionUntilSurface }
@@ -2393,6 +2396,12 @@ object PlaybackSession : MPVLib.EventObserver {
   fun wasInitialPositionApplied(generation: Long): Boolean =
     nativeLock.withLock {
       generation > 0L && initialPositionGeneration == generation
+    }
+
+  /** The `start=` position this load asked mpv for, or null when none was requested. */
+  fun requestedStartSeconds(generation: Long): Double? =
+    nativeLock.withLock {
+      requestedStartPositionSeconds.takeIf { generation > 0L && initialPositionGeneration == generation && it > 0.0 }
     }
 
   fun completePositionRestore(generation: Long) {
@@ -2858,6 +2867,13 @@ object PlaybackSession : MPVLib.EventObserver {
     value: Double,
   ) {
     if (MpvConfigOverridePolicy.isOwnedByMpvConf(property)) return
+    // Speed writes re-trim the audio queue in the native core; skip no-op
+    // writes (e.g. slider drags re-emitting the current value).
+    if (property == "speed" &&
+      getCachedPropertyFloat(property)?.let { kotlin.math.abs(it - value.toFloat()) <= 0.001f } == true
+    ) {
+      return
+    }
     withCore(Unit) {
       if (property in ambientTransformProperties && ambientVideoTransform != null) {
         ambientVideoTransform!![property] = value
@@ -2870,6 +2886,9 @@ object PlaybackSession : MPVLib.EventObserver {
         }
         else -> MPVLib.setPropertyDouble(property, value)
       }
+      // Seed the cache now so a repeated write before mpv's property-change
+      // event lands is still recognised as a no-op above.
+      if (property == "speed") propFloat.emit(property, value.toFloat())
     }
   }
 
@@ -2887,11 +2906,17 @@ object PlaybackSession : MPVLib.EventObserver {
     value: Float,
   ) {
     if (MpvConfigOverridePolicy.isOwnedByMpvConf(property)) return
+    if (property == "speed" &&
+      getCachedPropertyFloat(property)?.let { kotlin.math.abs(it - value) <= 0.001f } == true
+    ) {
+      return
+    }
     withCore(Unit) {
       if (property in ambientTransformProperties && ambientVideoTransform != null) {
         ambientVideoTransform!![property] = value.toDouble()
       } else {
         MPVLib.setPropertyFloat(property, value)
+        if (property == "speed") propFloat.emit(property, value)
       }
     }
   }
@@ -2911,7 +2936,11 @@ object PlaybackSession : MPVLib.EventObserver {
       ) {
         return@withReadyCore false
       }
+      if (getCachedPropertyFloat("speed")?.let { kotlin.math.abs(it - speed) <= 0.001f } == true) {
+        return@withReadyCore true
+      }
       MPVLib.setPropertyFloat("speed", speed)
+      propFloat.emit("speed", speed)
       true
     }
 
@@ -2990,7 +3019,9 @@ object PlaybackSession : MPVLib.EventObserver {
       return@withCore
     }
     if (speedBeforeAudiobook == null) speedBeforeAudiobook = MPVLib.getPropertyDouble("speed")?.toFloat() ?: 1f
-    MPVLib.setPropertyDouble("speed", speed.coerceIn(0.1f, 4f).toDouble())
+    val appliedSpeed = speed.coerceIn(0.1f, 4f)
+    MPVLib.setPropertyDouble("speed", appliedSpeed.toDouble())
+    propFloat.emit("speed", appliedSpeed)
   }
 
   fun startSleepTimer(seconds: Int, waitForCurrentEnd: Boolean = false) =

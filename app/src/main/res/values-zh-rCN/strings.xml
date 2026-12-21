@@ -88,6 +88,8 @@
   <string name="pref_tree_flatten_depth_summary">对于仅有一个子项的文件夹，每次导航跳过 %1$s</string>
   <string name="toast_playback_load_failed">无法加载此链接</string>
     <string name="toast_press_back_again_to_exit">再按一次返回键退出</string>
+    <string name="toast_hwplus_requires_vulkan">为 HW+ 启用 Vulkan</string>
+    <string name="toast_hwplus_unsupported_build">此版本不支持 HW+</string>
   <string name="video_label_new">新</string>
   <string name="video_label_watched">已观看</string>
   <string name="video_action_mark_watched">标记为已观看</string><string name="video_action_mark_unwatched">标记为未观看</string>
@@ -669,8 +671,8 @@
   <string name="pref_marker_provider_summary">选择 IntroDB、TIDB、AniSkip、Anime Skip 或 SkipDB。Hybrid 使用首个有效结果。</string>
   <string name="pref_chapter_detect_title">从章节标题检测片头/片尾</string>
   <string name="pref_chapter_detect_summary">分析 opening/ending/credits 等章节名称变体并创建跳过标记</string>
-  <string name="pref_auto_skip_intro_title">自动跳过片头</string>
-  <string name="pref_auto_skip_intro_summary">播放时自动跳过开场标记</string>
+  <string name="pref_auto_skip_intro_title">自动跳过片头和前情回顾</string>
+  <string name="pref_auto_skip_intro_summary">自动跳过章节或在线跳过标记所标出的片头和前情回顾。</string>
   <string name="pref_auto_skip_outro_title">自动跳过片尾</string>
   <string name="pref_auto_skip_outro_summary">播放时自动跳过结束标记</string>
 

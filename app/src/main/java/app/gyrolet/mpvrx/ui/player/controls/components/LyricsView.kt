@@ -393,6 +393,22 @@ fun LyricsView(
                 val displayText = if (isBlankLine) "•••" else ogText
                 val hasTranslation = !transText.isNullOrBlank()
 
+                // The romanization (romaji/pinyin/…) rides on top of the lyric
+                // line, ArchiveTune-style, lit word by word with it. It is the
+                // line's translation in the Romaji/Hinglish targets, so when it
+                // was already shown underneath it moves up here instead of
+                // being duplicated in both places.
+                val romanizationText =
+                  remember(line.romanization, ogText) {
+                    line.romanization?.trim()?.takeIf {
+                      it.isNotBlank() && !it.equals(ogText, ignoreCase = true)
+                    }
+                  }
+                val hasRomanization = romanizationText != null
+                val showTranslationBelow =
+                  hasTranslation && !transText.equals(romanizationText, ignoreCase = true)
+                val reducedMotion = AppMotion.playerReducedMotion()
+
                 val distanceFromActive =
                   if (activeLineIndex >= 0) kotlin.math.abs(index - activeLineIndex) else 0
 
@@ -433,6 +449,29 @@ fun LyricsView(
                   targetValue = if (leadLit) activeColor else inactiveColor,
                   animationSpec = tween(durationMillis = 420, easing = FastOutSlowInEasing),
                   label = "LineColor",
+                )
+
+                // The active line expands smoothly instead of stepping straight
+                // from the resting size to the sung size. Every branch below
+                // (dots, glow, sweep, plain) reads this same animated value,
+                // so crossing between them mid-expansion never pops the size.
+                val lyricFontSizeValue by animateFloatAsState(
+                  targetValue =
+                    when {
+                      leadLit && isLyricsFullscreen -> 30f
+                      leadLit -> 26f
+                      isLyricsFullscreen -> 24f
+                      else -> 22f
+                    },
+                  animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
+                  label = "LyricFontSize",
+                )
+                val lyricFontSize = lyricFontSizeValue.sp
+
+                val translationFontSizeValue by animateFloatAsState(
+                  targetValue = if (isActiveLine) 18f else 16f,
+                  animationSpec = tween(durationMillis = 250, easing = FastOutSlowInEasing),
+                  label = "TranslationFontSize",
                 )
 
                 Column(
@@ -482,6 +521,26 @@ fun LyricsView(
                         translationDisplayMode != LyricsTranslationDisplayMode.Replace ||
                           line.translation.isNullOrBlank()
                       )
+                  val lyricLineEndMs =
+                    if (words.isEmpty()) {
+                      line.time.toLong()
+                    } else {
+                      lyricWordEndTime(words, words.lastIndex, line.endTime?.toLong(), nextLineTimeMs)
+                    }
+                  if (!isBlankLine && hasRomanization) {
+                    AnimatedRomanizationText(
+                      romanization = romanizationText.orEmpty(),
+                      words = words,
+                      endTimeMs = lyricLineEndMs,
+                      positionMs = smoothPositionMs,
+                      baseColor = activeColor,
+                      glowColor = activeColor,
+                      isActiveLine = leadLit,
+                      textAlign = rowTextAlign,
+                      modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                  }
                   if (isBlankLine) {
                     // No vocal here (intro, or backing-only stretch between
                     // lines): pulse the instrumental dots instead of leaving
@@ -490,25 +549,36 @@ fun LyricsView(
                       positionMs = smoothPositionMs,
                       active = isActiveLine,
                       color = if (isActiveLine) activeColor else inactiveColor,
-                      fontSize =
-                        when {
-                          isActiveLine && isLyricsFullscreen -> 30.sp
-                          isActiveLine -> 26.sp
-                          isLyricsFullscreen -> 24.sp
-                          else -> 22.sp
-                        },
+                      fontSize = lyricFontSize,
                       textAlign = rowTextAlign,
+                      modifier = Modifier.fillMaxWidth(),
+                    )
+                  } else if (leadLit && hasOriginalWordTiming && !reducedMotion) {
+                    // ArchiveTune GLOW (ditto): the sung word brightens and
+                    // carries a growing shadow glow, passed words keep a
+                    // faint halo, the rest of the line waits dim.
+                    GlowingLyricText(
+                      text = displayText,
+                      words = words,
+                      endTimeMs = lyricLineEndMs,
+                      positionMs = smoothPositionMs,
+                      activeColor = activeColor,
+                      inactiveColor = activeColor.copy(alpha = 0.42f),
+                      glowColor = activeColor,
+                      fontSize = lyricFontSize,
+                      textAlign = rowTextAlign,
+                      hasRomanization = hasRomanization,
                       modifier = Modifier.fillMaxWidth(),
                     )
                   } else if (leadLit && hasOriginalWordTiming) {
                     SweepingLyricText(
                       text = displayText,
                       words = words,
-                      endTimeMs = lyricWordEndTime(words, words.lastIndex, line.endTime?.toLong(), nextLineTimeMs),
+                      endTimeMs = lyricLineEndMs,
                       positionMs = smoothPositionMs,
                       activeColor = activeColor,
                       inactiveColor = activeColor.copy(alpha = 0.42f),
-                      fontSize = if (isLyricsFullscreen) 30.sp else 26.sp,
+                      fontSize = lyricFontSize,
                       textAlign = rowTextAlign,
                       modifier = Modifier.fillMaxWidth(),
                     )
@@ -516,14 +586,11 @@ fun LyricsView(
                     Text(
                       text = displayText,
                       color = lineColor,
-                      fontSize =
-                        when {
-                          leadLit && isLyricsFullscreen -> 30.sp
-                          leadLit -> 26.sp
-                          isLyricsFullscreen -> 24.sp
-                          else -> 22.sp
-                        },
-                      fontWeight = if (leadLit) FontWeight.Black else FontWeight.ExtraBold,
+                      fontSize = lyricFontSize,
+                      // One weight in every state/branch: changing weight on
+                      // activation would re-measure the glyphs and jump the
+                      // centred text sideways while the size is expanding.
+                      fontWeight = FontWeight.Black,
                       fontFamily = fontFamilyForText(displayText),
                       textAlign = rowTextAlign,
                       modifier = Modifier.fillMaxWidth(),
@@ -572,7 +639,7 @@ fun LyricsView(
                   }
 
                   // Render Translation if present (Smaller font size, highlighted together with original when active)
-                  if (hasTranslation) {
+                  if (showTranslationBelow) {
                     val translationColor by animateColorAsState(
                       targetValue =
                         if (isActiveLine) {
@@ -589,7 +656,7 @@ fun LyricsView(
                     Text(
                       text = transText.orEmpty(),
                       color = translationColor,
-                      fontSize = if (isActiveLine) 18.sp else 16.sp,
+                      fontSize = translationFontSizeValue.sp,
                       fontWeight = FontWeight.Bold,
                       fontFamily = fontFamilyForText(transText.orEmpty()),
                       textAlign = rowTextAlign,

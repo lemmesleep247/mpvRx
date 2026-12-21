@@ -24,10 +24,14 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
+import app.gyrolet.mpvrx.BuildConfig
 import app.gyrolet.mpvrx.R
 import app.gyrolet.mpvrx.domain.motion.MotionAvailability
+import app.gyrolet.mpvrx.domain.motion.MotionBackend
+import app.gyrolet.mpvrx.domain.motion.MotionEnginePreference
 import app.gyrolet.mpvrx.domain.motion.MotionInterpolation
 import app.gyrolet.mpvrx.domain.motion.MotionTargetMode
+import app.gyrolet.mpvrx.domain.motion.MotionUpstreamAlgo
 import app.gyrolet.mpvrx.preferences.DecoderPreferences
 import app.gyrolet.mpvrx.preferences.preference.collectAsState
 import app.gyrolet.mpvrx.ui.preferences.components.SwitchPreference
@@ -37,8 +41,8 @@ import app.gyrolet.mpvrx.ui.preferences.components.AppListPreference as ListPref
 private val TARGET_CHOICES: List<Int?> = listOf(null) + MotionInterpolation.FIXED_TARGET_FPS
 
 /**
- * GPU motion interpolation settings (FongMi build). An open player applies every change
- * immediately; switching on waits until GPU Next + Vulkan is selected on a Vulkan device.
+ * GPU motion interpolation settings. An open player applies every change immediately;
+ * switching on waits until the renderer this build's motion backend needs is selected.
  */
 @Composable
 internal fun MotionInterpolationPreferences(
@@ -51,6 +55,8 @@ internal fun MotionInterpolationPreferences(
   val useVulkan by preferences.useVulkan.collectAsState()
   val mode by preferences.motionInterpolationMode.collectAsState()
   val targetFps by preferences.motionInterpolationTargetFps.collectAsState()
+  val engine by preferences.motionEngine.collectAsState()
+  val upstreamAlgo by preferences.motionUpstreamAlgo.collectAsState()
   val config = MotionInterpolation.config(enabled, mode, targetFps)
   val selectedTarget = config.targetFps.takeIf { config.mode == MotionTargetMode.FIXED }
 
@@ -78,11 +84,19 @@ internal fun MotionInterpolationPreferences(
             FilledTonalButton(
               onClick = {
                 preferences.gpuNext.set(true)
-                preferences.useVulkan.set(true)
+                if (BuildConfig.MPV_SUPPORTS_VULKAN) preferences.useVulkan.set(true)
               },
               modifier = Modifier.align(Alignment.End),
             ) {
-              Text(stringResource(R.string.motion_use_gpu_next_vulkan))
+              Text(
+                stringResource(
+                  if (BuildConfig.MPV_SUPPORTS_VULKAN) {
+                    R.string.motion_use_gpu_next_vulkan
+                  } else {
+                    R.string.motion_use_gpu_next
+                  }
+                )
+              )
             }
           }
         }
@@ -90,6 +104,36 @@ internal fun MotionInterpolationPreferences(
     )
 
     if (platformSupported) {
+      if (MotionInterpolation.supportsBothEngines) {
+        PreferenceDivider()
+
+        ExpressivePreferenceItem {
+          ListPreference(
+            modifier = Modifier.settingsSearchTarget(R.string.motion_engine_title),
+            value = engine,
+            onValueChange = { preferences.motionEngine.set(it) },
+            values = MotionEnginePreference.entries,
+            valueToText = { AnnotatedString(stringResource(it.titleRes)) },
+            title = { Text(stringResource(R.string.motion_engine_title)) },
+          )
+        }
+      }
+
+      if (MotionInterpolation.activeBackend(preferences) == MotionBackend.UPSTREAM_LIBPLACEBO) {
+        PreferenceDivider()
+
+        ExpressivePreferenceItem {
+          ListPreference(
+            modifier = Modifier.settingsSearchTarget(R.string.motion_upstream_algo_title),
+            value = upstreamAlgo,
+            onValueChange = { preferences.motionUpstreamAlgo.set(it) },
+            values = MotionUpstreamAlgo.entries,
+            valueToText = { AnnotatedString(stringResource(it.titleRes)) },
+            title = { Text(stringResource(R.string.motion_upstream_algo_title)) },
+          )
+        }
+      }
+
       PreferenceDivider()
 
       ExpressivePreferenceItem {

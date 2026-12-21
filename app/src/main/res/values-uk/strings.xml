@@ -103,6 +103,8 @@
   <string name="player_video_quality_button">Якість відео</string>
   <string name="toast_playback_load_failed">Не вдалося завантажити це посилання</string>
     <string name="toast_press_back_again_to_exit">Натисніть «Назад» ще раз, щоб вийти</string>
+    <string name="toast_hwplus_requires_vulkan">Увімкніть Vulkan для HW+</string>
+    <string name="toast_hwplus_unsupported_build">HW+ недоступний у цій збірці</string>
   <string name="video_label_new">НОВЕ</string>
   <string name="video_label_watched">Переглянуто</string>
   <string name="video_action_mark_watched">Позначити як переглянуте</string>
@@ -793,8 +795,8 @@
   <string name="pref_marker_provider_summary">Виберіть IntroDB, TIDB, AniSkip, Anime Skip або SkipDB. «Гібридний» використовує перший дійсний результат.</string>
   <string name="pref_chapter_detect_title">Визначати вступ/кінцівку за назвами розділів</string>
   <string name="pref_chapter_detect_summary">Аналізувати варіанти назв розділів на кшталт opening/ending/credits і створювати маркери пропуску</string>
-  <string name="pref_auto_skip_intro_title">Автопропуск вступу</string>
-  <string name="pref_auto_skip_intro_summary">Автоматично пропускати маркери опенінгу під час відтворення</string>
+  <string name="pref_auto_skip_intro_title">Автопропуск вступів і переказів</string>
+  <string name="pref_auto_skip_intro_summary">Автоматично пропускати вступи й короткі перекази, позначені розділами або онлайн-маркерами.</string>
   <string name="pref_auto_skip_outro_title">Автопропуск кінцівки</string>
   <string name="pref_auto_skip_outro_summary">Автоматично пропускати маркери ендінгу під час відтворення</string>
   <string name="pref_section_display_controls">Дисплей і елементи керування</string>

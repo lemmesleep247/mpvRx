@@ -88,6 +88,8 @@
   <string name="pref_tree_flatten_depth_summary">%1$s pro Navigationsschritt bei Ordnern mit nur einem Unterordner übersprungen</string>
   <string name="toast_playback_load_failed">Dieser Link konnte nicht geladen werden</string>
     <string name="toast_press_back_again_to_exit">Zum Beenden erneut Zurück drücken</string>
+    <string name="toast_hwplus_requires_vulkan">Vulkan für HW+ aktivieren</string>
+    <string name="toast_hwplus_unsupported_build">HW+ ist in diesem Build nicht verfügbar</string>
   <string name="video_label_new">NEU</string>
   <string name="video_label_watched">Gesehen</string>
   <string name="video_action_mark_watched">Als gesehen markieren</string><string name="video_action_mark_unwatched">Als ungesehen markieren</string>
@@ -666,8 +668,8 @@
   <string name="pref_marker_provider_summary">IntroDB, TIDB, AniSkip, Anime Skip oder SkipDB auswählen. Hybrid verwendet das erste gültige Ergebnis.</string>
   <string name="pref_chapter_detect_title">Intro/Outro anhand von Kapiteltiteln erkennen</string>
   <string name="pref_chapter_detect_summary">Varianten wie Opening/Ending/Abspann analysieren und Sprungmarken erstellen</string>
-  <string name="pref_auto_skip_intro_title">Intro automatisch überspringen</string>
-  <string name="pref_auto_skip_intro_summary">Opening-Marken während der Wiedergabe automatisch überspringen</string>
+  <string name="pref_auto_skip_intro_title">Intros und Rückblicke automatisch überspringen</string>
+  <string name="pref_auto_skip_intro_summary">Intros und Rückblicke anhand von Kapiteln oder Online-Markierungen automatisch überspringen.</string>
   <string name="pref_auto_skip_outro_title">Outro automatisch überspringen</string>
   <string name="pref_auto_skip_outro_summary">Ending-Marken während der Wiedergabe automatisch überspringen</string>
 
