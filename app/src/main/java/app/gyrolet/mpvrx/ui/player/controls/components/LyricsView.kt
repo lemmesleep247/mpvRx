@@ -6,6 +6,7 @@ package app.gyrolet.mpvrx.ui.player.controls.components
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
@@ -32,6 +33,8 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -56,10 +59,12 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -266,48 +271,10 @@ fun LyricsView(
   var followingActiveLine by remember { mutableStateOf(true) }
   var lastFollowIndex by remember { mutableIntStateOf(-1) }
   val currentLyricsState by rememberUpdatedState(state)
-  LaunchedEffect(listState) {
-    listState.interactionSource.interactions.collect { interaction ->
-      if (interaction is DragInteraction.Start) {
-        followingActiveLine = false
-      } else {
-        // DragInteraction.Stop / Cancel: the reader let go — following resumes
-        // only if they swiped back to the line being sung.
-        val target = currentLyricsState.activeLineIndex
-        val activeVisible =
-          target >= 0 && listState.layoutInfo.visibleItemsInfo.any { it.index == target }
-        if (activeVisible) followingActiveLine = true
-      }
-    }
-  }
+  var jumpSignal by remember { mutableIntStateOf(0) }
   val jumpToActiveLine: () -> Unit = {
-    coroutineScope.launch {
-      val target = scrollLineIndex
-      if (target < 0) return@launch
-      try {
-        withFrameNanos {}
-        val layoutInfo = listState.layoutInfo
-        val viewportCenter =
-          (layoutInfo.viewportStartOffset + layoutInfo.viewportEndOffset) / 2f
-        val estimatedItemHeight =
-          layoutInfo.visibleItemsInfo
-            .map { it.size }
-            .average()
-            .takeIf(Double::isFinite)
-            ?.toInt()
-            ?: with(density) { 48.dp.roundToPx() }
-        val centeredOffset = (estimatedItemHeight / 2f - viewportCenter).roundToInt()
-        if (lastFollowIndex >= 0 && abs(target - lastFollowIndex) > 3) {
-          listState.scrollToItem(target, scrollOffset = centeredOffset)
-        } else {
-          listState.animateScrollToItem(target, scrollOffset = centeredOffset)
-        }
-      } catch (cancellation: CancellationException) {
-        throw cancellation
-      } catch (_: Exception) {
-        // Lyrics can be replaced while a target line is being laid out.
-      }
-    }
+    followingActiveLine = true
+    jumpSignal++
   }
   // Key on the line timings rather than the lyrics object: translating (or
   // sync-offset changes) rebuilds that object without changing which lines
@@ -390,20 +357,70 @@ fun LyricsView(
           }
 
           activeLyrics != null && !activeLyrics.synced.isNullOrEmpty() -> {
-            val centerPadding = with(density) { (lyricsViewportPx / 2f).toDp() }
+            val lineGapPx = with(density) { 18.dp.toPx() }
+            // Keep fullscreen pinned to the resting normal-mode anchor so switching
+            // Normal <-> Fullscreen never drops the active line to the middle of the screen.
+            // Guard against frame-0 overwrites when exiting fullscreen while lyricsViewportPx
+            // is still the tall fullscreen height.
+            var maxSeenViewportPx by remember { mutableIntStateOf(0) }
+            var savedNormalAnchorYPx by remember { mutableFloatStateOf(0f) }
+            SideEffect {
+              if (lyricsViewportPx > maxSeenViewportPx) {
+                maxSeenViewportPx = lyricsViewportPx
+              }
+              val isActuallyNormalHeight =
+                !isLyricsFullscreen &&
+                  lyricsViewportPx > 0 &&
+                  (savedNormalAnchorYPx == 0f || maxSeenViewportPx == 0 || lyricsViewportPx < maxSeenViewportPx * 0.78f)
+              if (isActuallyNormalHeight) {
+                savedNormalAnchorYPx = lyricsViewportPx * 0.5f
+              }
+            }
+            val anchorYPx =
+              when {
+                savedNormalAnchorYPx > 0f -> savedNormalAnchorYPx
+                lyricsViewportPx > 0 && isLyricsFullscreen -> lyricsViewportPx * 0.29f
+                else -> lyricsViewportPx * 0.5f
+              }
             // A duet puts the answering singer on the opposite edge; a solo song stays centred.
             val hasDuet = remember(activeLyrics) { activeLyrics.synced.any { it.alignEnd } }
-            LazyColumn(
-              state = listState,
+            val currentTrackKey = playbackState.currentItem?.stableId
+            val songwriters =
+              remember(activeLyrics, currentTrackKey) {
+                activeLyrics.songwriters?.takeIf { it.isNotEmpty() } ?: readAudioWriterCredits()
+              }
+            AmllLyricsList(
+              lines = activeLyrics.synced,
+              activeLineIndex = scrollLineIndex.coerceAtLeast(0),
+              viewportHeightPx = lyricsViewportPx,
+              lineGapPx = lineGapPx,
+              isFollowing = followingActiveLine,
+              jumpSignal = jumpSignal,
+              anchorYPx = anchorYPx,
+              reflowMode = isLyricsFullscreen,
+              onUserScrollStart = { followingActiveLine = false },
+              onUserScrollSettled = { activeVisible ->
+                if (activeVisible) followingActiveLine = true
+              },
               modifier = Modifier.fillMaxSize(),
-              verticalArrangement = Arrangement.spacedBy(18.dp),
-              contentPadding = PaddingValues(vertical = centerPadding),
-            ) {
-              itemsIndexed(
-                items = activeLyrics.synced,
-                key = { index, line -> "${line.time}_$index" },
-                contentType = { _, line -> if (line.line.isBlank()) "lyric_gap_dots" else "lyric_synced_line" },
-              ) { index, line ->
+              footerContent =
+                if (songwriters.isNotEmpty()) {
+                  {
+                    Text(
+                      text = "Written by ${songwriters.joinToString(", ")}",
+                      style = MaterialTheme.typography.labelMedium,
+                      color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.42f),
+                      textAlign = TextAlign.Center,
+                      modifier =
+                        Modifier
+                          .fillMaxWidth()
+                          .padding(top = 28.dp, bottom = 24.dp, start = 16.dp, end = 16.dp),
+                    )
+                  }
+                } else {
+                  null
+                },
+            ) { index, line ->
                 val isPrimaryLine = index == activeLineIndex
                 // Voices overlap: a line whose words are still being sung stays lit
                 // after the next one has taken over the cursor.
@@ -437,7 +454,19 @@ fun LyricsView(
                       smoothPositionMs.value >= end.toLong() + LEAD_DONE_GRACE_MS
                   }
                 }
-                val leadLit = isActiveLine && !(leadFinished && line.background != null && backingSinging)
+                val isLastLine = index == activeLyrics.synced.lastIndex
+                val lastLineEnded by remember(line, isLastLine) {
+                  derivedStateOf {
+                    val end = line.endTime
+                    isLastLine &&
+                      end != null &&
+                      smoothPositionMs.value >= end.toLong() + LEAD_DONE_GRACE_MS
+                  }
+                }
+                val leadLit =
+                  isActiveLine &&
+                    !lastLineEnded &&
+                    !(leadFinished && line.background != null && backingSinging)
                 val rowAlignment: Alignment.Horizontal =
                   when {
                     !hasDuet -> Alignment.CenterHorizontally
@@ -451,23 +480,28 @@ fun LyricsView(
                     else -> TextAlign.Start
                   }
                 val (ogText, transText) =
-                  remember(line.line, line.translation, translationDisplayMode) {
-                    val rawTrans = line.translation?.trim()
-                    if (translationDisplayMode == LyricsTranslationDisplayMode.Replace && !rawTrans.isNullOrBlank()) {
-                      Pair(rawTrans, null)
-                    } else if (!rawTrans.isNullOrBlank() && !rawTrans.equals(line.line.trim(), ignoreCase = true)) {
-                      Pair(line.line.trim(), rawTrans)
-                    } else if (line.line.contains("\n")) {
-                      val parts = line.line.split("\n", limit = 2)
-                      Pair(parts[0].trim(), parts.getOrNull(1)?.trim())
-                    } else if (line.line.contains(" / ")) {
-                      val parts = line.line.split(" / ", limit = 2)
-                      Pair(parts[0].trim(), parts.getOrNull(1)?.trim())
-                    } else if (line.line.contains(" | ")) {
-                      val parts = line.line.split(" | ", limit = 2)
-                      Pair(parts[0].trim(), parts.getOrNull(1)?.trim())
-                    } else {
+                  remember(line.line, line.translation, line.romanization, translationDisplayMode, state.isTranslationActive) {
+                    if (!state.isTranslationActive) {
                       Pair(line.line.trim(), null)
+                    } else {
+                      val rawTrans = line.translation?.trim()?.takeIf { it.isNotBlank() }
+                      val rawRom = line.romanization?.trim()?.takeIf { it.isNotBlank() }
+                      if (translationDisplayMode == LyricsTranslationDisplayMode.Replace && (rawTrans != null || rawRom != null)) {
+                        Pair(rawTrans ?: rawRom.orEmpty(), null)
+                      } else if (rawTrans != null && !rawTrans.equals(line.line.trim(), ignoreCase = true)) {
+                        Pair(line.line.trim(), rawTrans)
+                      } else if (line.line.contains("\n")) {
+                        val parts = line.line.split("\n", limit = 2)
+                        Pair(parts[0].trim(), parts.getOrNull(1)?.trim())
+                      } else if (line.line.contains(" / ")) {
+                        val parts = line.line.split(" / ", limit = 2)
+                        Pair(parts[0].trim(), parts.getOrNull(1)?.trim())
+                      } else if (line.line.contains(" | ")) {
+                        val parts = line.line.split(" | ", limit = 2)
+                        Pair(parts[0].trim(), parts.getOrNull(1)?.trim())
+                      } else {
+                        Pair(line.line.trim(), null)
+                      }
                     }
                   }
 
@@ -475,20 +509,26 @@ fun LyricsView(
                 val displayText = if (isBlankLine) "•••" else ogText
                 val hasTranslation = !transText.isNullOrBlank()
 
-                // The romanization (romaji/pinyin/…) rides on top of the lyric
-                // line, ArchiveTune-style, lit word by word with it. It is the
-                // line's translation in the Romaji/Hinglish targets, so when it
-                // was already shown underneath it moves up here instead of
-                // being duplicated in both places.
+                // Only show romanization/transliteration when translation mode is active and
+                // not replacing the original line with a single line.
+                val showDualSubLine =
+                  state.isTranslationActive &&
+                    translationDisplayMode != LyricsTranslationDisplayMode.Replace
                 val romanizationText =
-                  remember(line.romanization, ogText) {
-                    line.romanization?.trim()?.takeIf {
-                      it.isNotBlank() && !it.equals(ogText, ignoreCase = true)
+                  remember(line.romanization, ogText, showDualSubLine) {
+                    if (!showDualSubLine) {
+                      null
+                    } else {
+                      line.romanization?.trim()?.takeIf {
+                        it.isNotBlank() && !it.equals(ogText, ignoreCase = true)
+                      }
                     }
                   }
                 val hasRomanization = romanizationText != null
                 val showTranslationBelow =
-                  hasTranslation && !transText.equals(romanizationText, ignoreCase = true)
+                  showDualSubLine &&
+                    hasTranslation &&
+                    !transText.equals(romanizationText, ignoreCase = true)
                 val reducedMotion = AppMotion.playerReducedMotion()
 
                 val distanceFromActive =
@@ -526,9 +566,9 @@ fun LyricsView(
                   label = "LineColor",
                 )
 
-                // Uniform font size across active and inactive lines so lines never
-                // reflow or swell/shrink mid-transition.
-                val lyricFontSize = if (isLyricsFullscreen) 30.sp else 26.sp
+                // Uniform font size per mode (26.sp normal / 28.sp fullscreen) so lines stay
+                // balanced and rarely re-wrap when toggling fullscreen.
+                val lyricFontSize = if (isLyricsFullscreen) 28.sp else 26.sp
 
                 val translationFontSizeValue by animateFloatAsState(
                   targetValue = if (isActiveLine) 18f else 16f,
@@ -558,7 +598,7 @@ fun LyricsView(
                       ?.time
                       ?.toLong()
                       ?.coerceAtMost(line.time.toLong() + 8_000L)
-                  val lineFontSize = if (isLyricsFullscreen) 30.sp else 26.sp
+                  val lineFontSize = if (isLyricsFullscreen) 28.sp else 26.sp
                   val isDevanagari = remember(displayText) { containsDevanagari(displayText) }
                   val lineFontWeight = if (isDevanagari) FontWeight.Bold else FontWeight.Black
                   // In duets (v1/v2), keep each singer's column up to ~70% of the viewport width
@@ -570,20 +610,41 @@ fun LyricsView(
                       Modifier.fillMaxWidth()
                     }
                   val hasRealWordTiming = words.any { !it.estimated }
+                  val isReplacingWithTranslation =
+                    state.isTranslationActive &&
+                      translationDisplayMode == LyricsTranslationDisplayMode.Replace &&
+                      (!line.translation.isNullOrBlank() || !line.romanization.isNullOrBlank())
                   val hasOriginalWordTiming =
                     words.isNotEmpty() &&
-                      (hasRealWordTiming || estimatedWordAnimation) &&
-                      (
-                        translationDisplayMode != LyricsTranslationDisplayMode.Replace ||
-                          line.translation.isNullOrBlank()
-                      )
+                      (hasRealWordTiming || estimatedWordAnimation)
                   val lyricLineEndMs =
                     if (words.isEmpty()) {
                       line.time.toLong()
                     } else {
                       lyricWordEndTime(words, words.lastIndex, line.endTime?.toLong(), nextLineTimeMs)
                     }
-                  if (!isBlankLine && hasRomanization) {
+                  // Apple Music style: pair romanization (when available) or dual-line translation
+                  // word-below-word directly underneath each lead word, passing the EXACT TTML
+                  // syllable spans to each top word and matching time window to the word below.
+                  val pairedSubText =
+                    when {
+                      hasRomanization -> romanizationText.orEmpty()
+                      showTranslationBelow -> transText.orEmpty()
+                      else -> ""
+                    }
+                  val dualLinePairs =
+                    remember(displayText, pairedSubText) {
+                      if (pairedSubText.isBlank()) {
+                        emptyList()
+                      } else {
+                        pairDualLineTokens(displayText, pairedSubText)
+                      }
+                    }
+                  val useAlignedDualLine =
+                    dualLinePairs.isNotEmpty() &&
+                      !isBlankLine
+                  val showFlatRomanizationAbove = !isBlankLine && hasRomanization && !useAlignedDualLine
+                  if (showFlatRomanizationAbove) {
                     AnimatedRomanizationText(
                       romanization = romanizationText.orEmpty(),
                       words = words,
@@ -613,6 +674,40 @@ fun LyricsView(
                       isIntro = index == 0,
                       modifier = Modifier.fillMaxWidth(),
                     )
+                  } else if (useAlignedDualLine) {
+                    val subInactiveColor = activeColor.copy(alpha = if (leadLit) 0.40f else 0.70f * inactiveColor.alpha)
+                    val translationColor by animateColorAsState(
+                      targetValue =
+                        if (isActiveLine) {
+                          activeColor.copy(alpha = 0.85f)
+                        } else {
+                          inactiveColor.copy(alpha = 0.70f)
+                        },
+                      animationSpec = tween(durationMillis = 250),
+                      label = "TranslationColor",
+                    )
+                    AlignedDualLine(
+                      pairs = dualLinePairs,
+                      fullText = displayText,
+                      words = words,
+                      endTimeMs = lyricLineEndMs,
+                      positionMs = smoothPositionMs,
+                      leadLit = leadLit,
+                      hasWordTiming = hasOriginalWordTiming,
+                      useProportionalSpans = isReplacingWithTranslation,
+                      reducedMotion = reducedMotion,
+                      activeColor = activeColor,
+                      inactiveColor = activeColor.copy(alpha = 0.42f),
+                      subInactiveColor = subInactiveColor,
+                      lineColor = lineColor,
+                      translationColor = translationColor,
+                      lyricFontSize = lyricFontSize,
+                      translationFontSize = if (hasRomanization) 15.sp else translationFontSizeValue.sp,
+                      lyricFontWeight = lineFontWeight,
+                      hasRomanization = hasRomanization,
+                      rowAlignment = rowAlignment,
+                      modifier = duetWidthModifier,
+                    )
                   } else if (leadLit && hasOriginalWordTiming && !reducedMotion) {
                     // ArchiveTune GLOW (ditto): the sung word brightens and
                     // carries a growing shadow glow, passed words keep a
@@ -629,6 +724,7 @@ fun LyricsView(
                       textAlign = rowTextAlign,
                       hasRomanization = hasRomanization,
                       fontWeight = lineFontWeight,
+                      useProportionalSpans = isReplacingWithTranslation,
                       modifier = duetWidthModifier,
                     )
                   } else if (leadLit && hasOriginalWordTiming) {
@@ -642,6 +738,7 @@ fun LyricsView(
                       fontSize = lyricFontSize,
                       textAlign = rowTextAlign,
                       style = MaterialTheme.typography.headlineSmall.copy(fontWeight = lineFontWeight),
+                      useProportionalSpans = isReplacingWithTranslation,
                       modifier = duetWidthModifier,
                     )
                   } else {
@@ -706,7 +803,8 @@ fun LyricsView(
                   }
 
                   // Render Translation if present (Smaller font size, highlighted together with original when active)
-                  if (showTranslationBelow) {
+                  val translationAlreadyPaired = useAlignedDualLine && !hasRomanization
+                  if (showTranslationBelow && !translationAlreadyPaired) {
                     val translationColor by animateColorAsState(
                       targetValue =
                         if (isActiveLine) {
@@ -727,30 +825,19 @@ fun LyricsView(
                       fontWeight = FontWeight.Bold,
                       fontFamily = fontFamilyForText(transText.orEmpty()),
                       textAlign = rowTextAlign,
-                      modifier = Modifier.fillMaxWidth(),
+                      modifier = duetWidthModifier,
                     )
                   }
                 }
-              }
-              val songwriters = activeLyrics.songwriters.orEmpty()
-              if (songwriters.isNotEmpty()) {
-                item(key = "songwriters_footer", contentType = "lyric_songwriters") {
-                  Text(
-                    text = "Written by ${songwriters.joinToString(", ")}",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.34f),
-                    textAlign = TextAlign.Center,
-                    modifier =
-                      Modifier
-                        .fillMaxWidth()
-                        .padding(top = 24.dp, bottom = 12.dp, start = 16.dp, end = 16.dp),
-                  )
-                }
-              }
             }
           }
 
           activeLyrics != null && !activeLyrics.plain.isNullOrEmpty() -> {
+            val currentTrackKey = playbackState.currentItem?.stableId
+            val plainSongwriters =
+              remember(activeLyrics, currentTrackKey) {
+                activeLyrics.songwriters?.takeIf { it.isNotEmpty() } ?: readAudioWriterCredits()
+              }
             LazyColumn(
               modifier = Modifier.fillMaxSize(),
               verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -765,7 +852,7 @@ fun LyricsView(
                 Text(
                   text = textToDisplay,
                   color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.88f),
-                  fontSize = if (isLyricsFullscreen) 30.sp else 26.sp,
+                  fontSize = if (isLyricsFullscreen) 28.sp else 26.sp,
                   fontWeight = FontWeight.Black,
                   fontFamily = fontFamilyForText(textToDisplay),
                   textAlign = TextAlign.Center,
@@ -773,18 +860,17 @@ fun LyricsView(
                   modifier = Modifier.fillMaxWidth(),
                 )
               }
-              val songwriters = activeLyrics.songwriters.orEmpty()
-              if (songwriters.isNotEmpty()) {
+              if (plainSongwriters.isNotEmpty()) {
                 item(key = "plain_songwriters_footer", contentType = "lyric_songwriters") {
                   Text(
-                    text = "Written by ${songwriters.joinToString(", ")}",
+                    text = "Written by ${plainSongwriters.joinToString(", ")}",
                     style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.34f),
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.42f),
                     textAlign = TextAlign.Center,
                     modifier =
                       Modifier
                         .fillMaxWidth()
-                        .padding(top = 24.dp, bottom = 12.dp, start = 16.dp, end = 16.dp),
+                        .padding(top = 28.dp, bottom = 24.dp, start = 16.dp, end = 16.dp),
                   )
                 }
               }
@@ -1600,14 +1686,29 @@ private fun BackingVoice(
   val size = if (fullscreen) 19.sp else 17.sp
   val words = backing.words
   if (translated != null && replaceWithTranslation) {
-    Text(
+    if (words.isNullOrEmpty()) {
+      Text(
+        text = translated,
+        color = activeColor.copy(alpha = 0.7f),
+        fontSize = size,
+        fontWeight = FontWeight.Bold,
+        fontFamily = fontFamilyForText(translated),
+        textAlign = textAlign,
+        style = MaterialTheme.typography.headlineSmall.copy(lineBreak = BalancedLineBreak),
+        modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+      )
+      return
+    }
+    SweepingLyricText(
       text = translated,
-      color = activeColor.copy(alpha = 0.7f),
+      words = words,
+      endTimeMs = lyricWordEndTime(words, words.lastIndex, backing.endTime?.toLong()),
+      positionMs = positionMs,
+      activeColor = activeColor.copy(alpha = 0.78f),
+      inactiveColor = activeColor.copy(alpha = 0.28f),
       fontSize = size,
-      fontWeight = FontWeight.Bold,
-      fontFamily = fontFamilyForText(translated),
       textAlign = textAlign,
-      style = MaterialTheme.typography.headlineSmall.copy(lineBreak = BalancedLineBreak),
+      useProportionalSpans = true,
       modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
     )
     return
@@ -1737,6 +1838,268 @@ internal fun rememberSmoothedPositionMs(
     }
   }
   return smoothed
+}
+
+private fun pairDualLineTokens(
+  original: String,
+  secondary: String,
+): List<Pair<String, String>> {
+  if (original.hasRtlDirection() || secondary.hasRtlDirection()) return emptyList()
+  val origTokens = original.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+  val subTokens = secondary.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+  if (origTokens.isEmpty() || subTokens.isEmpty()) return emptyList()
+  if (origTokens.size > subTokens.size * 2 || subTokens.size > origTokens.size * 2) {
+    return emptyList()
+  }
+  return origTokens.mapIndexed { index, origWord ->
+    val from = (index * subTokens.size) / origTokens.size
+    val to = (((index + 1) * subTokens.size) / origTokens.size).coerceAtLeast(from)
+    val mapped =
+      if (to > from) {
+        subTokens.subList(from, to).joinToString(" ")
+      } else {
+        ""
+      }
+    origWord to mapped
+  }
+}
+
+private data class AlignedWordPair(
+  val origWord: String,
+  val subSegment: String,
+  val origSpans: List<LyricWordSpan>,
+  val subSpans: List<LyricWordSpan>,
+)
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AlignedDualLine(
+  pairs: List<Pair<String, String>>,
+  fullText: String,
+  words: List<app.gyrolet.mpvrx.domain.lyrics.SyncedWord>,
+  endTimeMs: Long,
+  positionMs: State<Long>,
+  leadLit: Boolean,
+  hasWordTiming: Boolean,
+  useProportionalSpans: Boolean,
+  reducedMotion: Boolean,
+  activeColor: Color,
+  inactiveColor: Color,
+  subInactiveColor: Color,
+  lineColor: Color,
+  translationColor: Color,
+  lyricFontSize: TextUnit,
+  translationFontSize: TextUnit,
+  lyricFontWeight: FontWeight,
+  hasRomanization: Boolean,
+  rowAlignment: Alignment.Horizontal,
+  modifier: Modifier = Modifier,
+) {
+  val fullSpans =
+    remember(fullText, words, endTimeMs, hasWordTiming, useProportionalSpans) {
+      if (!hasWordTiming) {
+        emptyList()
+      } else if (useProportionalSpans) {
+        mappedLyricWordSpans(fullText, words, endTimeMs)
+      } else {
+        lyricWordSpans(fullText, words, endTimeMs)
+      }
+    }
+  val alignedPairs =
+    remember(pairs, fullText, fullSpans) {
+      var cursor = 0
+      pairs.map { (origWord, subSegment) ->
+        val startIdx = fullText.indexOf(origWord, cursor)
+        val endIdx = if (startIdx >= 0) startIdx + origWord.length else -1
+        if (endIdx >= 0) cursor = endIdx
+        // Slice & shift exact TTML syllable spans into this word's 0-based coordinates.
+        val localSpans =
+          if (startIdx >= 0) {
+            fullSpans
+              .filter { it.to > startIdx && it.from < endIdx }
+              .map { span ->
+                LyricWordSpan(
+                  from = (span.from - startIdx).coerceAtLeast(0),
+                  to = (span.to - startIdx).coerceAtMost(origWord.length),
+                  start = span.start,
+                  end = span.end,
+                )
+              }.filter { it.to > it.from }
+          } else {
+            emptyList()
+          }
+        // Pass the exact same [start, end] timing window down to the sub-word directly below.
+        val subSpans =
+          if (subSegment.isNotEmpty() && localSpans.isNotEmpty()) {
+            listOf(
+              LyricWordSpan(
+                from = 0,
+                to = subSegment.length,
+                start = localSpans.first().start,
+                end = localSpans.last().end,
+              ),
+            )
+          } else {
+            emptyList()
+          }
+        AlignedWordPair(origWord, subSegment, localSpans, subSpans)
+      }
+    }
+  val horizontalArrangement =
+    when (rowAlignment) {
+      Alignment.End -> Arrangement.spacedBy(10.dp, Alignment.End)
+      Alignment.Start -> Arrangement.spacedBy(10.dp, Alignment.Start)
+      else -> Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally)
+    }
+  FlowRow(
+    modifier = modifier,
+    horizontalArrangement = horizontalArrangement,
+    verticalArrangement = Arrangement.spacedBy(6.dp),
+  ) {
+    alignedPairs.forEach { pair ->
+      Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        if (leadLit && hasWordTiming && pair.origSpans.isNotEmpty() && !reducedMotion) {
+          GlowingLyricText(
+            text = pair.origWord,
+            words = words,
+            endTimeMs = endTimeMs,
+            positionMs = positionMs,
+            activeColor = activeColor,
+            inactiveColor = inactiveColor,
+            glowColor = activeColor,
+            fontSize = lyricFontSize,
+            textAlign = TextAlign.Center,
+            hasRomanization = hasRomanization,
+            fontWeight = lyricFontWeight,
+            explicitSpans = pair.origSpans,
+            softWrap = false,
+            maxLines = 1,
+          )
+        } else if (leadLit && hasWordTiming && pair.origSpans.isNotEmpty()) {
+          SweepingLyricText(
+            text = pair.origWord,
+            words = words,
+            endTimeMs = endTimeMs,
+            positionMs = positionMs,
+            activeColor = activeColor,
+            inactiveColor = inactiveColor,
+            fontSize = lyricFontSize,
+            textAlign = TextAlign.Center,
+            style = MaterialTheme.typography.headlineSmall.copy(fontWeight = lyricFontWeight),
+            explicitSpans = pair.origSpans,
+            softWrap = false,
+            maxLines = 1,
+          )
+        } else {
+          Text(
+            text = pair.origWord,
+            color = lineColor,
+            fontSize = lyricFontSize,
+            fontWeight = lyricFontWeight,
+            fontFamily = fontFamilyForText(pair.origWord),
+            textAlign = TextAlign.Center,
+            softWrap = false,
+            maxLines = 1,
+            style =
+              MaterialTheme.typography.headlineSmall.copy(
+                lineHeight = lyricFontSize * 1.32f,
+                platformStyle = PlatformTextStyle(includeFontPadding = true),
+              ),
+          )
+        }
+        if (pair.subSegment.isNotEmpty()) {
+          if (leadLit && hasWordTiming && pair.subSpans.isNotEmpty() && !reducedMotion) {
+            GlowingLyricText(
+              text = pair.subSegment,
+              words = words,
+              endTimeMs = endTimeMs,
+              positionMs = positionMs,
+              activeColor = activeColor,
+              inactiveColor = subInactiveColor,
+              glowColor = activeColor,
+              fontSize = translationFontSize,
+              textAlign = TextAlign.Center,
+              hasRomanization = false,
+              fontWeight = if (hasRomanization) FontWeight.Normal else FontWeight.Bold,
+              explicitSpans = pair.subSpans,
+              activeAlpha = 0.85f,
+              peakAlpha = 0.45f,
+              peakBlurRadius = 10f,
+              haloAlpha = 0f,
+              haloBlurRadius = 0f,
+              lineHeightMultiplier = 1.2f,
+              softWrap = false,
+              maxLines = 1,
+            )
+          } else if (leadLit && hasWordTiming && pair.subSpans.isNotEmpty()) {
+            SweepingLyricText(
+              text = pair.subSegment,
+              words = words,
+              endTimeMs = endTimeMs,
+              positionMs = positionMs,
+              activeColor = activeColor.copy(alpha = 0.85f),
+              inactiveColor = subInactiveColor,
+              fontSize = translationFontSize,
+              textAlign = TextAlign.Center,
+              style =
+                MaterialTheme.typography.bodyMedium.copy(
+                  fontWeight = if (hasRomanization) FontWeight.Normal else FontWeight.Bold,
+                ),
+              explicitSpans = pair.subSpans,
+              softWrap = false,
+              maxLines = 1,
+            )
+          } else {
+            Text(
+              text = pair.subSegment,
+              color = translationColor,
+              fontSize = translationFontSize,
+              fontWeight = if (hasRomanization) FontWeight.Normal else FontWeight.Bold,
+              fontFamily = fontFamilyForText(pair.subSegment),
+              textAlign = TextAlign.Center,
+              softWrap = false,
+              maxLines = 1,
+            )
+          }
+        }
+      }
+    }
+  }
+}
+
+private fun readAudioWriterCredits(): List<String> {
+  val priorityKeys = listOf("lyricist", "songwriter", "writer", "composer")
+  val count = runCatching { PlaybackSession.getPropertyInt("metadata/list/count") ?: 0 }.getOrDefault(0)
+  if (count > 0) {
+    val entries = HashMap<String, String>(count)
+    for (i in 0 until count) {
+      val key =
+        runCatching { PlaybackSession.getPropertyString("metadata/list/$i/key") }
+          .getOrNull()
+          ?.lowercase()
+          ?: continue
+      val value =
+        runCatching { PlaybackSession.getPropertyString("metadata/list/$i/value") }
+          .getOrNull()
+          ?.trim()
+          .orEmpty()
+      if (value.isNotEmpty() && !entries.containsKey(key)) {
+        entries[key] = value
+      }
+    }
+    for (target in priorityKeys) {
+      entries[target]?.takeIf { it.isNotBlank() }?.let { return listOf(it) }
+    }
+  }
+  for (target in priorityKeys) {
+    val value =
+      runCatching { PlaybackSession.getPropertyString("metadata/by-key/$target") }
+        .getOrNull()
+        ?.trim()
+        ?.takeIf { it.isNotEmpty() }
+    if (value != null) return listOf(value)
+  }
+  return emptyList()
 }
 
 internal fun String.hasRtlDirection(): Boolean =

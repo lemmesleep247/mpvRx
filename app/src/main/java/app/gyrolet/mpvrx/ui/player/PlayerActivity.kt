@@ -537,6 +537,11 @@ class PlayerActivity :
 
   @Volatile private var mediaRequestGeneration = 0L
   private var eofAdvanceJob: Job? = null
+  private var eofValidationRetryJob: Job? = null
+
+  // Generation whose end-of-file outcome already ran (edge, validation retry, or scrub-settle
+  // re-check), so exactly one of those entry points applies it. Cleared when eof clears.
+  @Volatile private var eofHandledGeneration: Long? = null
 
   @Volatile private var isAdvancingAtEof = false
 
@@ -686,7 +691,7 @@ class PlayerActivity :
               val shouldResume = resumeOnAudioFocusGain || playbackDelayedForAudioFocus
               resumeOnAudioFocusGain = false
               playbackDelayedForAudioFocus = false
-              if (shouldResume) PlaybackSession.setPropertyBoolean("pause", false)
+              if (shouldResume) PlaybackSession.resumePlaybackUnlessAtEof()
             }
           }
 
@@ -4571,7 +4576,7 @@ class PlayerActivity :
           if (screenUnlockPlaybackController.consumeResumeAfterUnlockIfReady(deviceLocked)) {
             wasPlayingBeforePause = false
             if (viewModel.paused == true && !isFinishing && !isUserFinishing) {
-              viewModel.unpause()
+              viewModel.unpause(replayAtEof = false)
               updateKeepScreenOn(isPaused = false)
             }
             return@launch
@@ -5214,18 +5219,33 @@ class PlayerActivity :
     if (!isEof) {
       eofAdvanceJob?.cancel()
       eofAdvanceJob = null
+      eofValidationRetryJob?.cancel()
+      eofValidationRetryJob = null
+      eofHandledGeneration = null
       isAdvancingAtEof = false
       return
     }
     if (isAdvancingAtEof) return
     // Enabling background playback while watching does not transfer EOF ownership to the service.
     if (!MediaPlaybackService.activityForeground) return
+    // The eof edge, the validation retry, and the scrub-settle re-check can all arrive for
+    // the same end; only the first applies the outcome (advance, repeat, sleep-timer stop,
+    // close-after-eof, or stay paused), the rest are no-ops until eof clears again.
+    if (eofHandledGeneration == PlaybackSession.state.value.generation) return
     // The ViewModel copy of time-pos lags a seek that lands straight on EOF; eof-reached will not
     // fire again, so also read the session value mpv's event thread has already published.
     val durationSecs = viewModel.duration ?: 0
     val positionSecs = maxOf(viewModel.pos ?: 0, PlaybackSession.propInt["time-pos"].value ?: 0)
-    if (!PlaybackSession.isAtFileEnd(durationSecs.toDouble(), positionSecs.toDouble())) return
+    if (!PlaybackSession.isAtFileEnd(durationSecs.toDouble(), positionSecs.toDouble())) {
+      // The eof-reached edge fires exactly once, but a scrub released at the end (swipe or
+      // seekbar) fires it while the seek is still settling, before time-pos catches up; the
+      // validation above then rejects a real end-of-file and nothing re-fires when the seek
+      // lands. Re-check boundedly instead of stranding playback paused on the last frame.
+      scheduleEofValidationRetry(PlaybackSession.state.value.generation)
+      return
+    }
     if (fileName.isNotBlank()) saveVideoPlaybackState(fileName, immediate = true)
+    eofHandledGeneration = PlaybackSession.state.value.generation
 
     if (PlaybackSession.handleSleepTimerEndOfSong(PlaybackSession.state.value.generation)) return
     val isAudiobook =
@@ -5285,8 +5305,56 @@ class PlayerActivity :
     if (repeatAll) restartCurrentAtEof() else finishAtEofIfRequested()
   }
 
+  /**
+   * Re-runs [handleEndOfFile] after its position validation rejected an eof-reached edge.
+   * Validation failures are side-effect free (playback-state save, sleep timer and audiobook
+   * handling all run after the gate), so re-entry cannot double-apply them. The loop only
+   * repeats while validation keeps failing; the first attempt that passes it hands over to
+   * the handler exactly once and stops, so terminal outcomes (advance, repeat-one,
+   * sleep-timer stop, close-after-eof) are never applied twice. It also stops on generation
+   * change or eof-reached clearing (the user seeked away, which also cancels it via the
+   * false edge), and is bounded so a genuine mid-file eof flip (network stall) cannot spin
+   * forever.
+   */
+  private fun scheduleEofValidationRetry(generation: Long) {
+    if (eofValidationRetryJob?.isActive == true) return
+    eofValidationRetryJob =
+      lifecycleScope.launch {
+        repeat(EOF_VALIDATION_RETRY_ATTEMPTS) {
+          delay(EOF_VALIDATION_RETRY_DELAY_MS)
+          if (PlaybackSession.state.value.generation != generation) return@launch
+          if (PlaybackSession.getPropertyBoolean("eof-reached") != true) return@launch
+          if (isAdvancingAtEof) return@launch
+          val durationSecs = viewModel.duration ?: 0
+          val positionSecs = maxOf(viewModel.pos ?: 0, PlaybackSession.propInt["time-pos"].value ?: 0)
+          if (PlaybackSession.isAtFileEnd(durationSecs.toDouble(), positionSecs.toDouble())) {
+            handleEndOfFile(true)
+            return@launch
+          }
+        }
+      }
+  }
+
+  /**
+   * The ViewModel calls this (off the main thread) when a scrub seek has settled at the end
+   * of the file. Re-running the EOF handler here covers the cases where mpv's one-shot
+   * eof-reached edge fired before the seek landed and was cancelled by the seek's own eof
+   * clear, or never fired for a seek that landed while paused for the scrub; the handler's
+   * position validation and handled-generation guard keep it to exactly one outcome.
+   */
+  override fun handleSeekSettledAtEnd(): Boolean {
+    if (!MediaPlaybackService.activityForeground || isFinishing || isDestroyed) return false
+    val generation = PlaybackSession.state.value.generation
+    if (isAdvancingAtEof || eofHandledGeneration == generation) return true
+    runOnUiThread { handleEndOfFile(true) }
+    return true
+  }
+
   private fun restartCurrentAtEof() {
     isAdvancingAtEof = false
+    // The replay is a fresh pass through this file; its next end must be handled afresh
+    // even if the eof-clear edge from the seek back is not delivered.
+    eofHandledGeneration = null
     PlaybackSession.command("seek", "0", "absolute")
     viewModel.unpause()
   }
@@ -5448,6 +5516,7 @@ class PlayerActivity :
         if (recovery?.generation == loadGeneration) cancelPlaybackLoadRecovery()
         eofAdvanceJob?.cancel()
         eofAdvanceJob = null
+        eofHandledGeneration = null
         isAdvancingAtEof = false
         isReady = true
         if (playWhenFileLoaded) {
@@ -6645,11 +6714,11 @@ class PlayerActivity :
     // Transport intents control the existing session and must not replace its media/source intent.
     when (intent.action) {
       MediaPlaybackService.ACTION_NOTIFICATION_PREVIOUS -> {
-        viewModel.handleMediaPrevious(useQueue = true)
+        viewModel.handleMediaPrevious()
         return
       }
       MediaPlaybackService.ACTION_NOTIFICATION_NEXT -> {
-        viewModel.handleMediaNext(useQueue = true)
+        viewModel.handleMediaNext()
         return
       }
       MediaPlaybackService.ACTION_OPEN_PLAYER -> {
@@ -8037,8 +8106,8 @@ class PlayerActivity :
             when (keyCode) {
               KeyEvent.KEYCODE_MEDIA_PLAY -> viewModel.handleMediaPlayPause(shouldPlay = true)
               KeyEvent.KEYCODE_MEDIA_PAUSE -> viewModel.handleMediaPlayPause(shouldPlay = false)
-              KeyEvent.KEYCODE_MEDIA_PREVIOUS -> viewModel.handleMediaPrevious(useQueue = true)
-              KeyEvent.KEYCODE_MEDIA_NEXT -> viewModel.handleMediaNext(useQueue = true)
+              KeyEvent.KEYCODE_MEDIA_PREVIOUS -> viewModel.handleMediaPrevious()
+              KeyEvent.KEYCODE_MEDIA_NEXT -> viewModel.handleMediaNext()
             }
           }
           return true
@@ -8261,6 +8330,20 @@ class PlayerActivity :
     if (isTelevision && consumedTvRemoteKeys.remove(keyCode)) return true
     if (isTelevision && TvPlayerRemotePolicy.isNavigationKey(keyCode)) {
       return super.onKeyUp(keyCode, event)
+    }
+    // Media transport keys are consumed by the settings-aware handlers in onKeyDown; forwarding
+    // their release to mpv would let mpv's own NEXT/PREV/PLAYPAUSE bindings bypass those settings.
+    when (keyCode) {
+      KeyEvent.KEYCODE_MEDIA_PREVIOUS,
+      KeyEvent.KEYCODE_MEDIA_NEXT,
+      KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
+      KeyEvent.KEYCODE_MEDIA_PLAY,
+      KeyEvent.KEYCODE_MEDIA_PAUSE,
+      KeyEvent.KEYCODE_HEADSETHOOK,
+      KeyEvent.KEYCODE_MEDIA_REWIND,
+      KeyEvent.KEYCODE_MEDIA_FAST_FORWARD,
+      KeyEvent.KEYCODE_MEDIA_STOP,
+      -> return true
     }
     event?.let {
       if (player.onKey(it)) return true
@@ -10345,6 +10428,10 @@ class PlayerActivity :
     private const val MEDIA_BULK_QUERY_CHUNK = 500
     private const val UNPREFETCHED_GEOMETRY_WAIT_MS = 80L
     private const val LATE_GEOMETRY_WAIT_MS = 2_000L
+
+    // Bounded re-checks for an eof-reached edge whose position validation raced a settling seek.
+    private const val EOF_VALIDATION_RETRY_DELAY_MS = 200L
+    private const val EOF_VALIDATION_RETRY_ATTEMPTS = 25
 
     /** Start playback at this many seconds in, overriding resume-from-history. Set by snapshot jumps. */
     const val EXTRA_START_POSITION_SECONDS = "start_position_seconds"

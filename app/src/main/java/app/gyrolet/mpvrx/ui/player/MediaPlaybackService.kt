@@ -203,6 +203,10 @@ class MediaPlaybackService :
 
     // mpv-android's stopServiceHandler: the player's return to the screen stops the service late.
     private const val STOP_BACKGROUND_DELAY_MS = 1_000L
+
+    // Bounded re-checks for an eof-reached edge whose position validation raced a settling seek.
+    private const val EOF_VALIDATION_RETRY_DELAY_MS = 200L
+    private const val EOF_VALIDATION_RETRY_ATTEMPTS = 25
     private val stopBackgroundHandler = Handler(Looper.getMainLooper())
     private val stopBackgroundRunnable = Runnable { if (activeInstance?.isPopupPlayerOpen != true) stopBackground() }
 
@@ -302,6 +306,14 @@ class MediaPlaybackService :
             service.hidePopupPlayer()
           } else {
             service.handingBackToActivity = false
+            // The foreground owner may have consumed the eof-reached edge with a failed
+            // position validation (scrub-to-end race), after which no new property edge
+            // will come; re-check once as detached ownership takes over. The handler's own
+            // guards (generation, handled marker, eof property, position) make this a
+            // no-op unless a real end-of-file is actually pending.
+            service.serviceScope.launch {
+              service.handleDetachedEndOfFile(PlaybackSession.state.value.generation)
+            }
           }
           service.updatePlaybackWakeLock()
         }
@@ -323,6 +335,13 @@ class MediaPlaybackService :
     // In-app full player transport. It shares the detached owner's queue handling, notification
     // updates and forced state saves, exactly like the notification and media-session controls.
     internal fun skipToNextFromApp(): Boolean = activeInstance?.playNextFromSession() == true
+
+    /**
+     * A scrub in the in-app player settled at the end of the file; the detached owner
+     * re-checks end-of-file deterministically instead of relying on the one-shot edge.
+     */
+    internal fun handleSeekSettledAtEndFromApp(): Boolean =
+      activeInstance?.handleDetachedSeekSettledAtEnd() == true
 
     internal fun skipToPreviousFromApp() {
       activeInstance?.playPreviousFromSession()
@@ -581,6 +600,7 @@ class MediaPlaybackService :
   private var noisyReceiverRegistered = false
   private var playbackObserversStarted = false
   private var handledEofGeneration: Long? = null
+  private var eofValidationRetryJob: Job? = null
 
   @Volatile
   private var foregroundReady = false
@@ -622,7 +642,7 @@ class MediaPlaybackService :
           if (!ownsAudioFocus) return@OnAudioFocusChangeListener
           hasAudioFocus = true
           restoreDuckedVolume()
-          if (resumeAfterFocusGain) PlaybackSession.setPropertyBoolean("pause", false)
+          if (resumeAfterFocusGain) PlaybackSession.resumePlaybackUnlessAtEof()
           resumeAfterFocusGain = false
         }
       }
@@ -2032,7 +2052,13 @@ class MediaPlaybackService :
       // still describe the previous position when the EOF property event arrives.
       val duration = PlaybackSession.getPropertyDouble("duration") ?: mediaDurationSeconds
       val position = PlaybackSession.getPropertyDouble("time-pos") ?: currentPositionSeconds
-      if (!PlaybackSession.isAtFileEnd(duration, position)) return
+      if (!PlaybackSession.isAtFileEnd(duration, position)) {
+        // Same one-shot-edge race as the foreground owner: a seek still settling can fail
+        // validation here and eof-reached will not fire again once it lands. Re-check
+        // boundedly instead of stranding detached playback paused on the last frame.
+        scheduleEofValidationRetry(expectedGeneration)
+        return
+      }
     }
     handledEofGeneration = expectedGeneration
     if (PlaybackSession.handleSleepTimerEndOfSong(expectedGeneration)) return
@@ -2056,6 +2082,44 @@ class MediaPlaybackService :
       }
       else -> stopPlaybackAndService()
     }
+  }
+
+  /**
+   * The in-app player's scrub settled at the end of the file. Like the foreground owner,
+   * re-check deterministically: the eof-reached edge may have fired before the seek landed
+   * and been cancelled by the seek's own eof clear, or never fired for a seek that landed
+   * while paused for the scrub. The handler's generation and handled-marker guards (and its
+   * validation retry when the position has not caught up yet) keep this to one outcome.
+   */
+  private fun handleDetachedSeekSettledAtEnd(): Boolean {
+    if (!canHandleDetachedTransport() || !foregroundReady || isPopupPlaybackBlockedByScreen()) return false
+    val generation = PlaybackSession.state.value.generation
+    if (handledEofGeneration == generation) return true
+    serviceScope.launch { handleDetachedEndOfFile(generation) }
+    return true
+  }
+
+  /**
+   * Re-runs [handleDetachedEndOfFile] after its position validation rejected an eof-reached
+   * edge. Validation failures are side-effect free (the handled marker, sleep timer and
+   * audiobook handling all run after it), so re-entry cannot double-apply them. The loop
+   * stops on generation change, on the handled marker being set, or on eof-reached clearing
+   * (a seek away, which also cancels it from the property handler), and is bounded so a
+   * genuine mid-file eof flip cannot spin forever. Teardown cancels it via [serviceScope].
+   */
+  private fun scheduleEofValidationRetry(generation: Long) {
+    if (eofValidationRetryJob?.isActive == true) return
+    eofValidationRetryJob =
+      serviceScope.launch {
+        repeat(EOF_VALIDATION_RETRY_ATTEMPTS) {
+          delay(EOF_VALIDATION_RETRY_DELAY_MS)
+          if (PlaybackSession.state.value.generation != generation) return@launch
+          if (handledEofGeneration == generation) return@launch
+          if (PlaybackSession.getPropertyBoolean("eof-reached") != true) return@launch
+          handleDetachedEndOfFile(generation)
+          if (handledEofGeneration == generation) return@launch
+        }
+      }
   }
 
   private fun setupMediaSession() {
@@ -2784,9 +2848,14 @@ class MediaPlaybackService :
         serviceScope.launch {
           if (value) {
             handleDetachedEndOfFile(generation)
-          } else if (handledEofGeneration == generation) {
-            // Repeat-one and a user seek can reach EOF again within the same media generation.
-            handledEofGeneration = null
+          } else {
+            // Eof cleared (seeked away or repeat-one restarted): any pending validation
+            // retry is obsolete, and a later EOF in this generation must be handled afresh.
+            eofValidationRetryJob?.cancel()
+            eofValidationRetryJob = null
+            if (handledEofGeneration == generation) {
+              handledEofGeneration = null
+            }
           }
         }
       }
