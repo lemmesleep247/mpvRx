@@ -80,6 +80,7 @@ object MediaUtils {
     context: Context,
     queueItems: List<PlaybackItem>,
     startIndex: Int = 0,
+    forceResumeAudioPosition: Boolean = false,
   ) {
     if (queueItems.isEmpty()) return
     val selectedIndex = startIndex.coerceIn(queueItems.indices)
@@ -95,13 +96,19 @@ object MediaUtils {
           .putExtra("is_audio", true)
           .putExtra(PlayerActivity.EXTRA_PREPARED_PLAYBACK_QUEUE, true)
           .putExtra(PlayerActivity.EXTRA_PREPARED_PLAYBACK_TOKEN, token)
-          .putExtra("playlist_index", selectedIndex),
+          .putExtra("playlist_index", selectedIndex)
+          // Preserve the explicit FAB/history resume intent when a script reload forces a new player.
+          .putExtra("launch_source", if (forceResumeAudioPosition) "quick_play_fab" else "mini_player"),
       )
       return
     }
     PlaybackSession.replaceQueue(queueItems, selectedIndex, isExplicitQueue = true)
     val item = queueItems[selectedIndex]
-    PlaybackSession.load(item, resumeAudioPosition = true)
+    PlaybackSession.load(
+      item,
+      resumeAudioPosition = true,
+      forceResumeAudioPosition = forceResumeAudioPosition,
+    )
     PlaybackSession.setPropertyBoolean("pause", false)
     PlaybackSession.markBackground()
     NavigationBarState.isMiniPlayerVisible = true
@@ -324,10 +331,17 @@ object MediaUtils {
         }
       }
 
+    // A content:// media URI carries no extension, so ask its provider what it is. Without this a
+    // resumed song opened by the FAB was treated as video and started the video queue (#1203).
+    val sourceMimeType =
+      playbackUri
+        .takeIf { it.scheme.equals("content", ignoreCase = true) }
+        ?.let { uri -> runCatching { context.contentResolver.getType(uri) }.getOrNull() }
     val isAudioMedia =
       isAudio ||
         videoSource?.isAudio == true ||
         HttpUtils.isDirectRadioUrl(playbackUri) ||
+        sourceMimeType?.startsWith("audio/", ignoreCase = true) == true ||
         (localPath?.let { File(it).extension.lowercase() in FileTypeUtils.AUDIO_EXTENSIONS } ?: false)
 
     if (shouldPlayInMiniPlayerOnly(isAudioMedia)) {
@@ -364,7 +378,14 @@ object MediaUtils {
             ),
           )
         }
-      playInMiniPlayer(context, queueItems, playlistIndex)
+      playInMiniPlayer(
+        context,
+        queueItems,
+        playlistIndex,
+        // The history/FAB resume buttons are an explicit request to continue this file;
+        // do not let the audio-resume kind gate restart it at zero (#1204).
+        forceResumeAudioPosition = launchSource.isHistoryResumeLaunch(),
+      )
       return
     }
 

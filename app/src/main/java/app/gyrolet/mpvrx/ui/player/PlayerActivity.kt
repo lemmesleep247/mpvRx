@@ -6361,7 +6361,13 @@ class PlayerActivity :
 
     if (viewModel.isAudioOnly.value || isCurrentMediaKnownAudio()) {
       // Audio follows its own resume setting instead of the video mode (ask / minimum duration).
-      if (!AudioResumePolicy.resumes(PlaybackSession.state.value.currentItem)) return
+      // An explicit history/FAB resume overrides the kind gate for the launched item (#1204):
+      // plain long-form audio is not an imported audiobook, so the Audiobooks mode alone
+      // would restart it at zero even though the user tapped "Resume".
+      val currentItem = PlaybackSession.state.value.currentItem
+      if (!AudioResumePolicy.resumes(currentItem, forceResume = isExplicitHistoryResume(currentItem))) {
+        return
+      }
       val savedPosition = state.lastPosition
       if (!playerPreferences.savePositionOnQuit.get() || savedPosition <= 3) return
       PlaybackSession.commandForGeneration(loadGeneration, "set", "time-pos", savedPosition.toString())
@@ -7186,7 +7192,9 @@ class PlayerActivity :
     val restoreSavedPosition = playerPreferences.savePositionOnQuit.get()
     val resumeMode = playerPreferences.resumePlaybackMode.get()
     // Audio has its own resume setting; the video mode (ask, minimum duration) never applies to it.
-    val resumeAudio = AudioResumePolicy.resumes(item)
+    // An explicit history/FAB resume overrides the setting's kind gate for the launched item.
+    val resumeAudio =
+      AudioResumePolicy.resumes(item, forceResume = isExplicitHistoryResume(item))
     // A video that was never played has nothing to restore, so it must not start held paused
     // behind the restore work that runs after FILE_LOADED.
     val savedState =
@@ -7913,11 +7921,18 @@ class PlayerActivity :
   private fun isKnownAudioLaunch(sourceIntent: Intent): Boolean =
     sourceIntent.getBooleanExtra("is_audio", false) ||
       sourceIntent.type?.startsWith("audio/") == true ||
+      isAudioContentUri(sourceIntent.data) ||
       HttpUtils.isDirectRadioUrl(sourceIntent.data) ||
       HttpUtils.isMusicStreamingUrl(sourceIntent.dataString) ||
       sequenceOf(sourceIntent.dataString, sourceIntent.getStringExtra("local_media_path"))
         .filterNotNull()
         .any { source -> source.fileExtension() in FileTypeUtils.AUDIO_EXTENSIONS }
+
+  /** A content:// URI whose provider reports an audio MIME type; there is no extension to read. */
+  private fun isAudioContentUri(uri: Uri?): Boolean =
+    uri != null &&
+      uri.scheme.equals("content", ignoreCase = true) &&
+      runCatching { contentResolver.getType(uri) }.getOrNull()?.startsWith("audio/") == true
 
   private fun applyPlaybackBrightnessPolicy(isAudio: Boolean = isAudioLayoutShown()) {
     if (isTelevision || isAudio || !playerPreferences.rememberBrightness.get()) {
@@ -8056,6 +8071,13 @@ class PlayerActivity :
           player.onKey(modifierEvent)
           return true
         }
+        // With nothing on screen to navigate, Up adjusts screen brightness (#1181).
+        // Focus navigation keeps Up whenever controls or an overlay are shown.
+        if (isNoSheetOpen && viewModel.panelShown.value == Panels.None && !viewModel.controlsShown.value) {
+          viewModel.changeBrightnessTo(viewModel.currentBrightness.value + 0.1f)
+          viewModel.displayBrightnessSlider()
+          return true
+        }
         return super.onKeyDown(keyCode, event)
       }
 
@@ -8075,6 +8097,17 @@ class PlayerActivity :
 
         if (isNoSheetOpen) {
           when (keyCode) {
+            KeyEvent.KEYCODE_DPAD_DOWN -> {
+              // Mirror of DPAD_UP brightness above; focus navigation keeps Down
+              // whenever controls or an overlay are shown.
+              if (viewModel.panelShown.value == Panels.None && !viewModel.controlsShown.value) {
+                viewModel.changeBrightnessTo(viewModel.currentBrightness.value - 0.1f)
+                viewModel.displayBrightnessSlider()
+                return true
+              }
+              return super.onKeyDown(keyCode, event)
+            }
+
             KeyEvent.KEYCODE_DPAD_RIGHT -> {
               viewModel.handleRightTap()
               return true
@@ -8089,13 +8122,34 @@ class PlayerActivity :
         return super.onKeyDown(keyCode, event)
       }
 
-      KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
+      KeyEvent.KEYCODE_DPAD_CENTER,
+      KeyEvent.KEYCODE_ENTER,
+      KeyEvent.KEYCODE_NUMPAD_ENTER,
+      -> {
         if (hasModifiers) {
           player.onKey(modifierEvent)
           return true
         }
         if (isTrackSheetOpen) {
           return super.onKeyDown(keyCode, event)
+        }
+        // Remote/keyboard additions (#1181), only while nothing is on screen to
+        // operate: a click frame-steps while paused, and holding the key resets
+        // playback speed to the default multiplier. Otherwise the key keeps its
+        // focus/click role.
+        val noOverlay = isNoSheetOpen && viewModel.panelShown.value == Panels.None
+        val controlsHidden = !viewModel.controlsShown.value
+        val repeatCount = event?.repeatCount ?: 0
+        if (repeatCount > 0) {
+          if (noOverlay && controlsHidden) {
+            if (repeatCount == 1) viewModel.resetPlaybackSpeed()
+            return true
+          }
+          return super.onKeyDown(keyCode, event)
+        }
+        if (noOverlay && controlsHidden && viewModel.paused == true && !viewModel.isAudioOnly.value) {
+          viewModel.frameStepForward()
+          return true
         }
         return super.onKeyDown(keyCode, event)
       }
@@ -9572,6 +9626,27 @@ class PlayerActivity :
       launchSource == "quick_play_fab"
 
   /**
+   * True when [item] is the very file an explicit history-resume launch asked to continue, so
+   * its saved position must win over the audio-resume kind gate (#1204). Scoped to the launched
+   * item: skipping to the next queue entry does not inherit the override. Identity is checked
+   * by URI and by resolved local path, because the launch URI form (e.g. a DocumentsProvider
+   * document URI from history) and the queue item form (MediaStore URI) routinely differ.
+   */
+  private fun isExplicitHistoryResume(item: PlaybackItem?): Boolean {
+    if (item == null || !isHistoryResumeLaunchSource(intent.getStringExtra("launch_source"))) {
+      return false
+    }
+    val intentUri = intent.dataString ?: return false
+    if (item.originalUri == intentUri) return true
+    val intentPath =
+      parsePathFromIntent(intent)?.let(::normalizePlaylistFilePath) ?: return false
+    val itemPath =
+      item.originalUri.takeIf { it.startsWith("/") }
+        ?: Uri.parse(item.originalUri).resolveLocalPath(this)
+    return itemPath != null && normalizePlaylistFilePath(itemPath) == intentPath
+  }
+
+  /**
    * Keeps [PlayerPreferences.lastPlaybackQueueSnapshot] in step with the queue that is actually
    * playing, so a later last-played FAB resume can restore exactly where the song was last
    * played from — its folder queue, the all-songs list, a user playlist, a search result (#1127).
@@ -9672,17 +9747,43 @@ class PlayerActivity :
     return true
   }
 
-  /** The MediaStore id of the file at [path], or null when it is not indexed. One query. */
-  private fun mediaStoreIdForPath(path: String): String? = runCatching {
-    contentResolver
-      .query(
-        MediaStore.Files.getContentUri("external"),
-        arrayOf(MediaStore.MediaColumns._ID),
-        "${MediaStore.MediaColumns.DATA} = ?",
-        arrayOf(path),
-        null,
-      )?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
-  }.getOrNull()
+  /** The MediaStore id of the file at [path], or null when it is not indexed. */
+  private fun mediaStoreIdForPath(path: String): String? {
+    val byDataPath =
+      runCatching {
+        contentResolver
+          .query(
+            MediaStore.Files.getContentUri("external"),
+            arrayOf(MediaStore.MediaColumns._ID),
+            "${MediaStore.MediaColumns.DATA} = ?",
+            arrayOf(path),
+            null,
+          )?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
+      }.getOrNull()
+    if (byDataPath != null) return byDataPath
+
+    // DATA reverse lookups return no rows for most media on scoped storage (Android 11+),
+    // which silently disabled cheap snapshot matching against MediaStore-URI queues (#1204).
+    // RELATIVE_PATH + DISPLAY_NAME is the queryable equivalent for indexed primary-storage
+    // files; other volumes keep relying on the full-library fallback.
+    val file = File(path)
+    val parent = file.parent ?: return null
+    val primaryRoot = "/storage/emulated/0"
+    if (!parent.startsWith(primaryRoot)) return null
+    val relativeDir = parent.removePrefix(primaryRoot).trim('/')
+    val relativePath = if (relativeDir.isEmpty()) "" else "$relativeDir/"
+    return runCatching {
+      contentResolver
+        .query(
+          MediaStore.Files.getContentUri("external"),
+          arrayOf(MediaStore.MediaColumns._ID),
+          "${MediaStore.MediaColumns.RELATIVE_PATH} = ? AND " +
+            "${MediaStore.MediaColumns.DISPLAY_NAME} = ?",
+          arrayOf(relativePath, file.name),
+          null,
+        )?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
+    }.getOrNull()
+  }
 
   /**
    * Queue for a history-resume launch: the exact queue the file was last played from when a
@@ -9830,7 +9931,15 @@ class PlayerActivity :
       val resolvedUri = sourceIntent.dataString
       val derivedIndex =
         allVideos.indexOfFirst { video ->
-          video.path == resolvedPath || video.uri.toString() == resolvedUri
+          video.path == resolvedPath ||
+            video.uri.toString() == resolvedUri ||
+            // The launch URI and the library URI are routinely different forms of the same
+            // file (DocumentsProvider document URI vs MediaStore URI vs plain path); match
+            // by shared identity keys so a failed path resolution cannot fall through to
+            // index 0 and play an unrelated song (#1204).
+            RecentlyPlayedOps.matchesMediaPath(resolvedUri, video.path, video.uri) ||
+            (resolvedPath != null &&
+              RecentlyPlayedOps.matchesMediaPath(resolvedPath, video.path, video.uri))
         }
       val syntheticItems =
         allVideos.mapIndexed { index, video ->

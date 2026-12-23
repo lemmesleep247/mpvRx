@@ -120,7 +120,7 @@ object PlaybackNotificationPreferencesScreen : ScrollableSettingsScreen {
         verticalArrangement = Arrangement.spacedBy(AppConnectedShapeTokens.spacing),
       ) {
         item(key = "visibility") {
-          SettingsCard(index = 0, count = 1, modifier = Modifier.padding(bottom = 16.dp)) {
+          SettingsCard(index = 0, count = 1) {
             Column(
               Modifier
                 .settingsSearchTarget(R.string.pref_notification_visibility_title)
@@ -130,7 +130,7 @@ object PlaybackNotificationPreferencesScreen : ScrollableSettingsScreen {
               Text(
                 stringResource(R.string.pref_notification_visibility_title),
                 style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
+                modifier = Modifier.padding(horizontal = SettingsLayout.rowHorizontalPadding, vertical = 4.dp),
               )
               Column(Modifier.selectableGroup()) {
                 PlaybackNotificationMode.entries.forEach { entry ->
@@ -152,11 +152,11 @@ object PlaybackNotificationPreferencesScreen : ScrollableSettingsScreen {
                   stringResource(R.string.pref_notification_visibility_hint),
                   style = MaterialTheme.typography.bodySmall,
                   color = MaterialTheme.colorScheme.onSurfaceVariant,
-                  modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+                  modifier = Modifier.padding(horizontal = SettingsLayout.rowHorizontalPadding, vertical = 8.dp),
                 )
                 TextButton(
                   onClick = { MediaPlaybackService.openQuietNotificationSettings(context) },
-                  modifier = Modifier.padding(horizontal = 8.dp),
+                  modifier = Modifier.padding(horizontal = 4.dp),
                 ) {
                   Icon(Icons.RoundedFilled.Settings, null, modifier = Modifier.size(18.dp))
                   Spacer(Modifier.width(6.dp))
@@ -169,7 +169,7 @@ object PlaybackNotificationPreferencesScreen : ScrollableSettingsScreen {
         item(key = "profile") {
           SettingsCard(index = 0) {
             Column(
-              Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 16.dp),
+              Modifier.fillMaxWidth().padding(horizontal = SettingsLayout.rowHorizontalPadding, vertical = 16.dp),
               verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
               Text(
@@ -202,40 +202,13 @@ object PlaybackNotificationPreferencesScreen : ScrollableSettingsScreen {
             }
           }
         }
-        item(key = "preview") {
-          SettingsCard(index = 1) {
-            NotificationPreview(profile, left, right, seekSeconds, hidden = !mode.shows(profile))
-          }
-        }
-        item(key = "left") {
-          SettingsCard(index = 2) {
-            SideButtonRow(
-              title = stringResource(R.string.pref_notification_buttons_left),
-              button = left,
-              seekSeconds = seekSeconds,
-              onChange = { choosingLeft = true },
-              modifier = Modifier.settingsSearchTarget(R.string.pref_notification_buttons_left),
-            )
-          }
-        }
-        item(key = "right") {
-          SettingsCard(index = 3) {
-            SideButtonRow(
-              title = stringResource(R.string.pref_notification_buttons_right),
-              button = right,
-              seekSeconds = seekSeconds,
-              onChange = { choosingLeft = false },
-              modifier = Modifier.settingsSearchTarget(R.string.pref_notification_buttons_right),
-            )
-          }
-        }
         item(key = "seek-step") {
-          SettingsCard(index = 4) {
+          SettingsCard(index = 1) {
             Column(
               Modifier
                 .settingsSearchTarget(R.string.pref_notification_buttons_seek_step)
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 16.dp),
+                .padding(horizontal = SettingsLayout.rowHorizontalPadding, vertical = 16.dp),
               verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
               Text(
@@ -262,9 +235,36 @@ object PlaybackNotificationPreferencesScreen : ScrollableSettingsScreen {
             }
           }
         }
+        item(key = "left") {
+          SettingsCard(index = 2) {
+            SideButtonRow(
+              title = stringResource(R.string.pref_notification_buttons_left),
+              button = left,
+              seekSeconds = seekSeconds,
+              onChange = { choosingLeft = true },
+              modifier = Modifier.settingsSearchTarget(R.string.pref_notification_buttons_left),
+            )
+          }
+        }
+        item(key = "right") {
+          SettingsCard(index = 3) {
+            SideButtonRow(
+              title = stringResource(R.string.pref_notification_buttons_right),
+              button = right,
+              seekSeconds = seekSeconds,
+              onChange = { choosingLeft = false },
+              modifier = Modifier.settingsSearchTarget(R.string.pref_notification_buttons_right),
+            )
+          }
+        }
+        item(key = "preview") {
+          SettingsCard(index = 4) {
+            NotificationPreview(profile, left, right, seekSeconds, hidden = !mode.shows(profile))
+          }
+        }
         item(key = "hint") {
           Column(
-            Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
+            Modifier.fillMaxWidth().padding(horizontal = SettingsLayout.rowHorizontalPadding, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
           ) {
             if (left != NotificationButton.Close && right != NotificationButton.Close) {
@@ -354,16 +354,16 @@ private fun ModeRow(
       .fillMaxWidth()
       .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
       .heightIn(min = 56.dp)
-      .padding(horizontal = 20.dp, vertical = 8.dp),
+      .padding(horizontal = SettingsLayout.rowHorizontalPadding, vertical = 8.dp),
     verticalAlignment = Alignment.CenterVertically,
     horizontalArrangement = Arrangement.spacedBy(16.dp),
   ) {
     RadioButton(selected = selected, onClick = null)
     Column(Modifier.weight(1f)) {
-      Text(label, style = MaterialTheme.typography.bodyLarge)
+      Text(label, style = MaterialTheme.typography.titleMedium)
       Text(
         supporting,
-        style = MaterialTheme.typography.bodySmall,
+        style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
       )
     }
@@ -446,7 +446,12 @@ private fun SideButtonRow(
   modifier: Modifier = Modifier,
 ) {
   Row(
-    modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 12.dp, bottom = 12.dp),
+    modifier.fillMaxWidth().padding(
+      start = SettingsLayout.rowHorizontalPadding,
+      end = SettingsLayout.rowHorizontalPadding,
+      top = 12.dp,
+      bottom = 12.dp,
+    ),
     verticalAlignment = Alignment.CenterVertically,
     horizontalArrangement = Arrangement.spacedBy(16.dp),
   ) {

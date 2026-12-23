@@ -146,7 +146,7 @@ internal fun YtdlpManagerSections(modifier: Modifier = Modifier) {
       PreferenceSectionHeader(
         position = PreferenceSectionPosition.Middle,
         title = stringResource(R.string.ui_release_channel),
-        topPadding = 18.dp,
+        topPadding = SettingsLayout.sectionHeaderTop,
         modifier = Modifier.settingsSearchTarget(R.string.ui_release_channel),
       )
 
@@ -200,7 +200,7 @@ internal fun YtdlpManagerSections(modifier: Modifier = Modifier) {
         SwitchPreference(
           modifier = Modifier.settingsSearchTarget(R.string.ui_include_auto_generated_subtitles),
           value = writeAutoSubs,
-          enabled = playbackOptionsEnabled,
+          enabled = playbackOptionsEnabled && writeSubs,
           onValueChange = { ytdlPreferences.writeAutoSubs.set(it) },
           title = { Text(stringResource(R.string.ui_include_auto_generated_subtitles)) },
           summary = {
@@ -220,6 +220,11 @@ internal fun YtdlpManagerSections(modifier: Modifier = Modifier) {
         }
       }
 
+      PreferenceSectionHeader(
+        position = PreferenceSectionPosition.Middle,
+        title = stringResource(R.string.ytdlp_playlist_behavior),
+        modifier = Modifier.settingsSearchTarget(R.string.ytdlp_playlist_behavior),
+      )
       PreferenceCard {
         ExpressivePreferenceItem {
           ListPreference(

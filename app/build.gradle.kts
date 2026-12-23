@@ -402,6 +402,7 @@ configurations.configureEach {
 }
 
 dependencies {
+  implementation("io.github.kyant0:taglib:1.0.6")
   implementation(libs.androidx.activity.compose)
   implementation(platform(libs.androidx.compose.bom))
   implementation(libs.androidx.ui)
@@ -484,7 +485,9 @@ dependencies {
   implementation(libs.lazycolumnscrollbar)
   implementation(libs.androidx.biometric)
   implementation(libs.telephoto.zoomable)
+  implementation(libs.haze.core)
   implementation(libs.haze.blur)
+  implementation(libs.haze.blur.material3)
   implementation(libs.kyant.backdrop)
   implementation(libs.kyant.shapes)
 
