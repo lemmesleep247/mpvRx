@@ -243,7 +243,7 @@ object PreferencesScreen : ScrollableSettingsScreen {
           modifier
             .fillMaxSize()
             .tvContentFocus()
-            .padding(padding),
+            .settingsScaffoldPadding(padding),
         contentPadding = settingsContentPadding(PaddingValues(bottom = 28.dp)),
       ) {
         item {
@@ -572,7 +572,7 @@ private fun SettingsSectionBlock(
     ) {
       Surface(
         modifier = Modifier.width(5.dp).height(20.dp),
-        color = section.tint,
+        color = MaterialTheme.colorScheme.primary,
         shape = RoundedCornerShape(50.dp),
         content = {},
       )

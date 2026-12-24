@@ -161,7 +161,15 @@ internal fun ScreenNavDisplay(
     seeThrough: Boolean,
     leavingOpaqueRoot: Boolean,
   ): ContentTransform {
-    val exitDirection = screenBackExitDirection(edge)
+    // Peek always slides the leaving page toward the layout's trailing edge, whichever side was
+    // swiped, so the main content stays uncovered on the leading side (reversed in RTL). Other
+    // styles still follow the Back edge, including the universal direction of a Back press.
+    val exitDirection =
+      if (style == BackAnimationStyle.Peek || (slidesPages && leavingOpaqueRoot)) {
+        direction
+      } else {
+        screenBackExitDirection(edge)
+      }
     return when {
       slidesPages && leavingOpaqueRoot ->
         backNavigationTransition(BackAnimationStyle.Peek, exitDirection, speed, gesture, peekTravelPx)
@@ -288,7 +296,9 @@ internal fun ScreenNavDisplay(
         // out with the page keeps fade-through transitions unchanged.
         val wallpaperBacking =
           if (wallpaperSeeThrough && !entryOpaque && transitionInProgress) {
-            Modifier.drawBehind { PlayerSheetTransitions.drawAppWallpaper(this, view, surfaceBackground) }
+            Modifier.drawBehind {
+              PlayerSheetTransitions.drawAppWallpaper(this, view, surfaceBackground, hostBounds.rect.topLeft)
+            }
           } else {
             Modifier
           }
