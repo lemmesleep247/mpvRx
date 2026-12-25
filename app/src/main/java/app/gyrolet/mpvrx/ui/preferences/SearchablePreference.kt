@@ -112,6 +112,24 @@ object SearchablePreferences {
           screen = LiquidGlassPreferencesScreen,
         ),
       )
+      add(
+        SearchablePreference(
+          titleRes = R.string.pref_liquid_glass_in_video_player_title,
+          summaryRes = R.string.pref_liquid_glass_in_video_player_summary,
+          keywords = listOf("video", "player", "controls", "md3"),
+          category = "Appearance",
+          screen = LiquidGlassPreferencesScreen,
+        ),
+      )
+      add(
+        SearchablePreference(
+          titleRes = R.string.pref_liquid_glass_in_audio_player_title,
+          summaryRes = R.string.pref_liquid_glass_in_audio_player_summary,
+          keywords = listOf("audio", "music", "player", "controls", "md3"),
+          category = "Appearance",
+          screen = LiquidGlassPreferencesScreen,
+        ),
+      )
       listOf(
         R.string.pref_liquid_glass_opacity to listOf("opacity", "transparency", "backdrop"),
         R.string.pref_liquid_glass_frost to listOf("frost", "blur", "frosted"),
@@ -458,6 +476,51 @@ object SearchablePreferences {
           keywords = listOf("precise", "seek", "keyframes", "accurate", "navigation"),
           category = "Player",
           screen = PlayerPreferencesScreen,
+        ),
+      )
+      add(
+        SearchablePreference(
+          titleRes = R.string.pref_gesture_use_relative_seeking_title,
+          summaryRes = R.string.pref_gesture_use_relative_seeking_summary,
+          keywords = listOf("relative", "seek", "drag", "seekbar", "absolute"),
+          category = "Player",
+          screen = PlayerPreferencesScreen,
+        ),
+      )
+      add(
+        SearchablePreference(
+          titleRes = R.string.pref_gesture_prevent_seekbar_tap_title,
+          summaryRes = R.string.pref_gesture_prevent_seekbar_tap_summary,
+          keywords = listOf("prevent", "tap", "seekbar", "accidental", "seek"),
+          category = "Player",
+          screen = PlayerPreferencesScreen,
+        ),
+      )
+      add(
+        SearchablePreference(
+          titleRes = R.string.pref_player_white_seekbar_title,
+          summaryRes = R.string.pref_player_white_seekbar_summary,
+          keywords = listOf("white", "seekbar", "progress", "bar", "color"),
+          category = "Player",
+          screen = PlayerPreferencesScreen,
+        ),
+      )
+      add(
+        SearchablePreference(
+          titleRes = R.string.pref_player_speed_adjusted_remaining_title,
+          summaryRes = R.string.pref_player_speed_adjusted_remaining_summary,
+          keywords = listOf("speed", "remaining", "time", "clock", "2x"),
+          category = "Player",
+          screen = PlayerPreferencesScreen,
+        ),
+      )
+      add(
+        SearchablePreference(
+          titleRes = R.string.pref_appearance_enable_bounce_animation_title,
+          summaryRes = R.string.pref_appearance_enable_bounce_animation_summary,
+          keywords = listOf("bounce", "bouncy", "animation", "seekbar", "squeeze"),
+          category = "Appearance",
+          screen = AppearancePreferencesScreen,
         ),
       )
       add(
@@ -1242,24 +1305,6 @@ object SearchablePreferences {
       )
       add(
         SearchablePreference(
-          titleRes = R.string.pref_audio_spatial_title,
-          summaryRes = R.string.pref_audio_spatial_summary,
-          keywords = listOf("spatial", "stereo", "wide", "immersive", "music", "audio"),
-          category = "Audio",
-          screen = AudioPreferencesScreen,
-        ),
-      )
-      add(
-        SearchablePreference(
-          titleRes = R.string.pref_audio_skip_silence_title,
-          summaryRes = R.string.pref_audio_skip_silence_summary,
-          keywords = listOf("skip", "silence", "trim", "pause", "podcast", "audiobook", "audio"),
-          category = "Audio",
-          screen = AudioPreferencesScreen,
-        ),
-      )
-      add(
-        SearchablePreference(
           titleRes = R.string.pref_audio_volume_normalization_title,
           summaryRes = R.string.pref_audio_volume_normalization_summary,
           keywords = listOf("volume", "normalization", "loudness", "audio", "sound"),
@@ -1559,6 +1604,15 @@ object SearchablePreferences {
           titleRes = R.string.pref_advanced_verbose_logging_title,
           summaryRes = R.string.pref_advanced_verbose_logging_summary,
           keywords = listOf("verbose", "logging", "debug", "output"),
+          category = "Advanced",
+          screen = AdvancedPreferencesScreen,
+        ),
+      )
+      add(
+        SearchablePreference(
+          titleRes = R.string.pref_advanced_ui_diagnostics_title,
+          summaryRes = R.string.pref_advanced_ui_diagnostics_summary,
+          keywords = listOf("ui", "diagnostics", "animation", "frame", "jank", "performance", "beta"),
           category = "Advanced",
           screen = AdvancedPreferencesScreen,
         ),

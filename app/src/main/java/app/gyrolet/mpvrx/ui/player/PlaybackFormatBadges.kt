@@ -297,11 +297,9 @@ internal fun PlaybackSession.PropertyReader.selectedVideoRangeBadges(
     sawHdr10Plus ||
       sampleHdr10Plus &&
       transfer in PQ_TRANSFERS &&
-      (
-        decoded.hasHdr10PlusScene() ||
-          reported.hasHdr10PlusScene() ||
-          node("video-out-params")?.asMap()?.hasHdr10PlusScene() == true
-      )
+      // Renderer peak detection can populate scene values for static HDR10.
+      // Only trust the decoder, never video-params or video-out-params.
+      node("video-dec-params")?.asMap()?.hasHdr10PlusScene() == true
   return hdrBadges(
     hdrTag = tag,
     transfer = transfer,
@@ -334,6 +332,12 @@ private fun MPVNode?.formatTags(fields: Set<String>): String? =
     .mapNotNull { (_, value) -> value.asString()?.take(120) }
     .joinToString(" / ")
     .takeIf(String::isNotBlank)
+
+internal fun isNativeHdrSource(gamma: String?): Boolean {
+  if (!FongMiMpv.isBuildSupported) return false
+  val transfer = gamma?.lowercase(Locale.ROOT)
+  return transfer in PQ_TRANSFERS || transfer in HLG_TRANSFERS
+}
 
 private fun Map<String, MPVNode>.hasHdr10PlusScene(): Boolean =
   HDR10_PLUS_SCENE_FIELDS.any { (get(it)?.asDouble() ?: 0.0) > 0.0 }
@@ -1168,6 +1172,7 @@ internal fun sourceBadge(
   val isMp4 = formats.any { it in MP4_FORMATS }
   val is3gp = formats.any { it in THREE_GP_FORMATS }
   return when {
+    extension == "m4a" -> PlaybackFormatBadge("M4A")
     (isMatroska || isWebM) && extension == "webm" || isWebM && !isMatroska ->
       PlaybackFormatBadge(
         "WebM",
@@ -1537,7 +1542,7 @@ private val SPEAKER_POSITIONS =
       "lw",
       "rw",
     )
-private val MP4_FORMATS = setOf("mp4", "m4v", "m4a")
+private val MP4_FORMATS = setOf("mp4", "m4v")
 private val THREE_GP_FORMATS = setOf("3gp", "3gpp", "3g2")
 private val RESOLUTION_ASSETS =
   setOf(

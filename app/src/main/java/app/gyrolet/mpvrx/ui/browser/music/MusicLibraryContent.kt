@@ -49,10 +49,10 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FloatingActionButtonMenu
-import androidx.compose.material3.FloatingActionButtonMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.PlainTooltip
 import androidx.compose.material3.PrimaryScrollableTabRow
@@ -60,7 +60,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
-import androidx.compose.material3.ToggleFloatingActionButton
 import androidx.compose.material3.ToggleFloatingActionButtonDefaults.animateIcon
 import androidx.compose.material3.TooltipAnchorPosition
 import androidx.compose.material3.TooltipBox
@@ -118,6 +117,8 @@ import app.gyrolet.mpvrx.presentation.components.PlayerSheetAction
 import app.gyrolet.mpvrx.presentation.components.RemoteImage
 import app.gyrolet.mpvrx.presentation.components.ResponsiveBottomSheet
 import app.gyrolet.mpvrx.presentation.components.captureLiquidGlassBackdrop
+import app.gyrolet.mpvrx.ui.liquidglass.connectedGlassRim
+import app.gyrolet.mpvrx.ui.liquidglass.liquidGlassActive
 import app.gyrolet.mpvrx.presentation.components.pullrefresh.PullRefreshBox
 import app.gyrolet.mpvrx.ui.browser.LocalNavigationBarHeight
 import app.gyrolet.mpvrx.ui.browser.MainScreen
@@ -148,6 +149,8 @@ import app.gyrolet.mpvrx.ui.browser.dialogs.FolderSortDialog
 import app.gyrolet.mpvrx.ui.browser.dialogs.MusicSortDialog
 import app.gyrolet.mpvrx.ui.browser.dialogs.rememberSelectionInfoAction
 import app.gyrolet.mpvrx.ui.browser.dialogs.toPlaylistCandidates
+import app.gyrolet.mpvrx.ui.browser.fab.AppFabMenuItem
+import app.gyrolet.mpvrx.ui.browser.fab.AppToggleFab
 import app.gyrolet.mpvrx.ui.browser.fab.FabPlacement
 import app.gyrolet.mpvrx.ui.browser.fab.FabScrollHelper
 import app.gyrolet.mpvrx.ui.browser.folderlist.FolderListScreen
@@ -491,11 +494,11 @@ fun MusicLibraryContent(
   ) {
     when {
       isFabExpanded.value && !quickPlayFabDirect -> isFabExpanded.value = false
+      activeSelectionManager.isInSelectionMode -> activeSelectionManager.clear()
       isSearchActive -> {
         isSearchActive = false
         musicViewModel.setSearchQuery("")
       }
-      activeSelectionManager.isInSelectionMode -> activeSelectionManager.clear()
     }
   }
 
@@ -521,7 +524,7 @@ fun MusicLibraryContent(
         Column(
           modifier = Modifier.fillMaxWidth().background(browserHeaderColor(), BrowserHeaderShape),
         ) {
-          if (isSearchActive) {
+          if (isSearchActive && !activeSelectionManager.isInSelectionMode) {
             InlineSearchBar(
               query = searchQuery,
               onQueryChange = musicViewModel::setSearchQuery,
@@ -706,199 +709,6 @@ fun MusicLibraryContent(
             }
           }
           HorizontalDivider(Modifier.padding(horizontal = BrowserHeaderCornerRadius))
-        }
-      },
-      floatingActionButton = {
-        val isPlaylistsTab = visibleTabs.getOrNull(pagerState.currentPage) == MusicTab.PLAYLISTS
-        val isFoldersTab = visibleTabs.getOrNull(pagerState.currentPage) == MusicTab.FOLDERS
-        val isFabShouldBeVisible =
-          showQuickPlayFab &&
-            !activeSelectionManager.isInSelectionMode &&
-            isFabVisible.value &&
-            !MainScreen.getPermissionDeniedState()
-
-        if (isFoldersTab) {
-          // FolderListScreen.MediaStoreFolderListContent renders its own FAB, skip ours.
-        } else if (isPlaylistsTab) {
-          FloatingActionButtonMenu(
-            modifier = FabPlacement.scaffoldMenu(),
-            expanded = false,
-            button = {
-              ToggleFloatingActionButton(
-                modifier =
-                  Modifier
-                    .animateFloatingActionButton(
-                      visible = isFabShouldBeVisible,
-                      alignment = Alignment.BottomEnd,
-                    ).focusableWhen(isFabShouldBeVisible),
-                checked = false,
-                onCheckedChange = { showCreatePlaylistDialog = true },
-              ) {
-                Icon(
-                  imageVector = Icons.RoundedFilled.Add,
-                  contentDescription = "New Playlist",
-                )
-              }
-            },
-          ) { }
-        } else if (songs.isNotEmpty()) {
-          FloatingActionButtonMenu(
-            modifier = FabPlacement.scaffoldMenu(),
-            expanded = isFabExpanded.value && !quickPlayFabDirect,
-            button = {
-              TooltipBox(
-                positionProvider =
-                  TooltipDefaults.rememberTooltipPositionProvider(
-                    if (isFabExpanded.value &&
-                      !quickPlayFabDirect
-                    ) {
-                      TooltipAnchorPosition.Start
-                    } else {
-                      TooltipAnchorPosition.Above
-                    },
-                  ),
-                tooltip = {
-                  PlainTooltip {
-                    Text(
-                      stringResource(
-                        if (quickPlayFabDirect) R.string.ui_quick_play_direct_hint else R.string.ui_toggle_menu,
-                      ),
-                    )
-                  }
-                },
-                state = rememberTooltipState(),
-              ) {
-                // Direct mode: tap plays all songs, holding resumes the last audio.
-                val haptics = LocalHapticFeedback.current
-                val resumeLabel = stringResource(R.string.ui_resume_last_audio)
-                val resumeLastAudio: () -> Unit = {
-                  scope.launch {
-                    val last = RecentlyPlayedOps.getLastPlayedEntity(audio = true)
-                    if (last != null) {
-                      MediaUtils.playFile(last.filePath, context, "recently_played_button")
-                    } else {
-                      RecentlyPlayedOps.showNothingToResume(audio = true)
-                    }
-                  }
-                }
-                ToggleFloatingActionButton(
-                  modifier =
-                    Modifier
-                      .animateFloatingActionButton(
-                        visible = isFabShouldBeVisible,
-                        alignment = Alignment.BottomEnd,
-                      ).focusableWhen(isFabShouldBeVisible)
-                      .semantics {
-                        if (quickPlayFabDirect) {
-                          onLongClick(label = resumeLabel) {
-                            resumeLastAudio()
-                            true
-                          }
-                        }
-                      }.pointerInput(quickPlayFabDirect) {
-                        if (!quickPlayFabDirect) return@pointerInput
-                        // Watch in the Initial pass so the button's own click handling can't hide the press.
-                        awaitEachGesture {
-                          val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-
-                          // Follow this pointer ourselves instead of using waitForUpOrCancellation: the
-                          // tooltip consumes the press when it opens, which would end that call early.
-                          fun PointerInputChange.onButton() =
-                            position.x in 0f..size.width.toFloat() && position.y in 0f..size.height.toFloat()
-
-                          var endedEarly = false
-                          withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
-                            while (true) {
-                              val change =
-                                awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == down.id }
-                              if (change == null || !change.pressed || !change.onButton()) {
-                                endedEarly = true
-                                break
-                              }
-                            }
-                          }
-                          if (endedEarly) return@awaitEachGesture
-
-                          haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                          // Resume only when the finger lifts on the button; the release is consumed
-                          // so it isn't also a tap. Lifting elsewhere cancels.
-                          while (true) {
-                            val change =
-                              awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == down.id }
-                                ?: break
-                            if (!change.pressed) {
-                              if (change.onButton()) {
-                                change.consume()
-                                resumeLastAudio()
-                              }
-                              break
-                            }
-                          }
-                        }
-                      },
-                  checked = isFabExpanded.value && !quickPlayFabDirect,
-                  onCheckedChange = {
-                    if (quickPlayFabDirect) {
-                      musicViewModel.playAllSongs(context, songs, shuffle = false)
-                    } else {
-                      isFabExpanded.value = !isFabExpanded.value
-                    }
-                  },
-                ) {
-                  val imageVector by remember {
-                    derivedStateOf {
-                      if (checkedProgress > 0.5f &&
-                        !quickPlayFabDirect
-                      ) {
-                        Icons.RoundedFilled.Close
-                      } else {
-                        Icons.RoundedFilled.PlayArrow
-                      }
-                    }
-                  }
-                  Icon(
-                    imageVector = imageVector,
-                    contentDescription = null,
-                    modifier = Modifier.animateIcon({ if (quickPlayFabDirect) 0f else checkedProgress }),
-                  )
-                }
-              }
-            },
-          ) {
-            if (!quickPlayFabDirect) {
-              FloatingActionButtonMenuItem(
-                onClick = {
-                  isFabExpanded.value = false
-                  musicViewModel.playAllSongs(context, songs, shuffle = false)
-                },
-                icon = { Icon(Icons.RoundedFilled.PlayArrow, contentDescription = null) },
-                text = { Text("Play All Songs") },
-              )
-              FloatingActionButtonMenuItem(
-                onClick = {
-                  isFabExpanded.value = false
-                  scope.launch {
-                    val last = RecentlyPlayedOps.getLastPlayedEntity(audio = true)
-                    if (last != null) {
-                      MediaUtils.playFile(last.filePath, context, "recently_played_button")
-                    } else {
-                      RecentlyPlayedOps.showNothingToResume(audio = true)
-                    }
-                  }
-                },
-                icon = { Icon(Icons.RoundedFilled.History, contentDescription = null) },
-                text = { Text(stringResource(R.string.ui_resume_last_audio)) },
-              )
-              FloatingActionButtonMenuItem(
-                onClick = {
-                  isFabExpanded.value = false
-                  musicViewModel.playAllSongs(context, songs, shuffle = true)
-                },
-                icon = { Icon(Icons.RoundedFilled.Shuffle, contentDescription = null) },
-                text = { Text("Shuffle Songs") },
-              )
-            }
-          }
         }
       },
     ) { innerPadding ->
@@ -1433,13 +1243,204 @@ fun MusicLibraryContent(
             itemNames = listOf(playlist.name),
           )
         }
-
-        FabScrollHelper.FabScrim(
-          visible = isFabExpanded.value && !quickPlayFabDirect,
-          onDismiss = { isFabExpanded.value = false },
-        )
       }
     }
+
+    FabScrollHelper.FabScrim(
+      visible = isFabExpanded.value && !quickPlayFabDirect,
+      onDismiss = { isFabExpanded.value = false },
+    )
+
+    val isPlaylistsTab = visibleTabs.getOrNull(pagerState.currentPage) == MusicTab.PLAYLISTS
+      val isFoldersTab = visibleTabs.getOrNull(pagerState.currentPage) == MusicTab.FOLDERS
+      val isFabShouldBeVisible =
+        showQuickPlayFab &&
+          !activeSelectionManager.isInSelectionMode &&
+          isFabVisible.value &&
+          !MainScreen.getPermissionDeniedState()
+
+      if (isFoldersTab) {
+        // FolderListScreen.MediaStoreFolderListContent renders its own FAB, skip ours.
+      } else if (isPlaylistsTab) {
+        FloatingActionButtonMenu(
+          modifier =
+            Modifier
+              .align(Alignment.BottomEnd)
+              .then(FabPlacement.overlayMenu()),
+          expanded = false,
+          button = {
+            AppToggleFab(
+              modifier =
+                Modifier
+                  .animateFloatingActionButton(
+                    visible = isFabShouldBeVisible,
+                    alignment = Alignment.BottomEnd,
+                  ).focusableWhen(isFabShouldBeVisible),
+              checked = false,
+              onCheckedChange = { showCreatePlaylistDialog = true },
+            ) {
+              Icon(
+                imageVector = Icons.RoundedFilled.Add,
+                contentDescription = "New Playlist",
+              )
+            }
+          },
+        ) { }
+      } else if (songs.isNotEmpty()) {
+        FloatingActionButtonMenu(
+          modifier =
+            Modifier
+              .align(Alignment.BottomEnd)
+              .then(FabPlacement.overlayMenu()),
+          expanded = isFabExpanded.value && !quickPlayFabDirect,
+          button = {
+            TooltipBox(
+              positionProvider =
+                TooltipDefaults.rememberTooltipPositionProvider(
+                  if (isFabExpanded.value &&
+                    !quickPlayFabDirect
+                  ) {
+                    TooltipAnchorPosition.Start
+                  } else {
+                    TooltipAnchorPosition.Above
+                  },
+                ),
+              tooltip = {
+                PlainTooltip {
+                  Text(
+                    stringResource(
+                      if (quickPlayFabDirect) R.string.ui_quick_play_direct_hint else R.string.ui_toggle_menu,
+                    ),
+                  )
+                }
+              },
+              state = rememberTooltipState(),
+            ) {
+              // Direct mode: tap plays all songs, holding resumes the last audio.
+              val haptics = LocalHapticFeedback.current
+              val resumeLabel = stringResource(R.string.ui_resume_last_audio)
+              val resumeLastAudio: () -> Unit = {
+                scope.launch {
+                  val last = RecentlyPlayedOps.getLastPlayedEntity(audio = true)
+                  if (last != null) {
+                    MediaUtils.playFile(last.filePath, context, "recently_played_button")
+                  } else {
+                    RecentlyPlayedOps.showNothingToResume(audio = true)
+                  }
+                }
+              }
+              AppToggleFab(
+                modifier =
+                  Modifier
+                    .animateFloatingActionButton(
+                      visible = isFabShouldBeVisible,
+                      alignment = Alignment.BottomEnd,
+                    ).focusableWhen(isFabShouldBeVisible)
+                    .semantics {
+                      if (quickPlayFabDirect) {
+                        onLongClick(label = resumeLabel) {
+                          resumeLastAudio()
+                          true
+                        }
+                      }
+                    }.pointerInput(quickPlayFabDirect) {
+                      if (!quickPlayFabDirect) return@pointerInput
+                      // Watch in the Initial pass so the button's own click handling can't hide the press.
+                      awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+
+                        // Follow this pointer ourselves instead of using waitForUpOrCancellation: the
+                        // tooltip consumes the press when it opens, which would end that call early.
+                        fun PointerInputChange.onButton() =
+                          position.x in 0f..size.width.toFloat() && position.y in 0f..size.height.toFloat()
+
+                        var endedEarly = false
+                        withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+                          while (true) {
+                            val change =
+                              awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == down.id }
+                            if (change == null || !change.pressed || !change.onButton()) {
+                              endedEarly = true
+                              break
+                            }
+                          }
+                        }
+                        if (endedEarly) return@awaitEachGesture
+
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        // Resume only when the finger lifts on the button; the release is consumed
+                        // so it isn't also a tap. Lifting elsewhere cancels.
+                        while (true) {
+                          val change =
+                            awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == down.id }
+                              ?: break
+                          if (!change.pressed) {
+                            if (change.onButton()) {
+                              change.consume()
+                              resumeLastAudio()
+                            }
+                            break
+                          }
+                        }
+                      }
+                    },
+                checked = isFabExpanded.value && !quickPlayFabDirect,
+                onCheckedChange = {
+                  if (quickPlayFabDirect) {
+                    musicViewModel.playAllSongs(context, songs, shuffle = false)
+                  } else {
+                    isFabExpanded.value = !isFabExpanded.value
+                  }
+                },
+              ) { checkedProgress ->
+                val showClose = checkedProgress > 0.5f && !quickPlayFabDirect
+                val imageVector = if (showClose) Icons.RoundedFilled.Close else Icons.RoundedFilled.PlayArrow
+                Icon(
+                  imageVector = imageVector,
+                  contentDescription = null,
+                  tint = androidx.compose.material3.LocalContentColor.current,
+                  modifier = Modifier.animateIcon({ if (quickPlayFabDirect) 0f else checkedProgress }),
+                )
+              }
+            }
+          },
+        ) {
+          if (!quickPlayFabDirect) {
+            val menuVisible = isFabExpanded.value && !quickPlayFabDirect
+            AppFabMenuItem(
+              onClick = {
+                isFabExpanded.value = false
+                musicViewModel.playAllSongs(context, songs, shuffle = false)
+              },
+              icon = { Icon(Icons.RoundedFilled.PlayArrow, contentDescription = null) },
+              text = { Text("Play All Songs") },
+            )
+            AppFabMenuItem(
+              onClick = {
+                isFabExpanded.value = false
+                scope.launch {
+                  val last = RecentlyPlayedOps.getLastPlayedEntity(audio = true)
+                  if (last != null) {
+                    MediaUtils.playFile(last.filePath, context, "recently_played_button")
+                  } else {
+                    RecentlyPlayedOps.showNothingToResume(audio = true)
+                  }
+                }
+              },
+              icon = { Icon(Icons.RoundedFilled.History, contentDescription = null) },
+              text = { Text(stringResource(R.string.ui_resume_last_audio)) },
+            )
+            AppFabMenuItem(
+              onClick = {
+                isFabExpanded.value = false
+                musicViewModel.playAllSongs(context, songs, shuffle = true)
+              },
+              icon = { Icon(Icons.RoundedFilled.Shuffle, contentDescription = null) },
+              text = { Text("Shuffle Songs") },
+            )
+          }
+        }
+      }
 
     AnimatedVisibility(
       visible = activeSelectionManager.isInSelectionMode,

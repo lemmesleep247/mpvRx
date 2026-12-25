@@ -354,11 +354,19 @@ fun RenderPlayerButton(
       }
 
       PlayerButton.PLAYLIST -> {
+        val sleepTimerActive by PlaybackSession.sleepTimerRemaining.collectAsState()
         ControlsButton(
           icon = Icons.RoundedFilled.PlaylistPlay,
           onClick = { onOpenSheet(Sheets.Playlist) },
           enabled = viewModel.hasPlaylistSupport(),
           title = stringResource(R.string.ui_playlist),
+          color =
+            when {
+              sleepTimerActive > 0 -> MaterialTheme.colorScheme.primary
+              borderless -> controlColor
+              else -> buttonContentColor
+            },
+          active = sleepTimerActive > 0,
           modifier = Modifier.size(buttonSize),
         )
       }
@@ -863,12 +871,11 @@ fun RenderPlayerButton(
         val audioPreferences = koinInject<AudioPreferences>()
         val normalization by audioPreferences.volumeNormalization.collectAsState()
         val compression by audioPreferences.drcEnabled.collectAsState()
-        val spatial by audioPreferences.spatialAudio.collectAsState()
         // Every audio filter lives in mpv's chain: these switches, the equalizer, AutoEq, reversed
         // stereo, and any filter mpv.conf or a script adds. Like subtitles, the button shows it.
         val audioFilters by PlaybackSession.propString["af"].collectAsState()
         val audioProcessingActive =
-          !audioFilters.isNullOrBlank() || (!filtersConfigOwned && (normalization || compression || spatial))
+          !audioFilters.isNullOrBlank() || (!filtersConfigOwned && (normalization || compression))
         ControlsButton(
           Icons.RoundedFilled.Audiotrack,
           onClick = { onOpenSheet(Sheets.AudioTracks) },

@@ -51,7 +51,6 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButtonMenu
-import androidx.compose.material3.FloatingActionButtonMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -61,8 +60,6 @@ import androidx.compose.material3.PlainTooltip
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.ToggleFloatingActionButton
-import androidx.compose.material3.ToggleFloatingActionButtonDefaults.animateIcon
 import androidx.compose.material3.TooltipAnchorPosition
 import androidx.compose.material3.TooltipBox
 import androidx.compose.material3.TooltipDefaults
@@ -115,6 +112,9 @@ import app.gyrolet.mpvrx.presentation.components.ResponsiveBottomSheet
 import app.gyrolet.mpvrx.ui.browser.LocalNavigationBarHeight
 import app.gyrolet.mpvrx.ui.browser.components.BrowserTopBar
 import app.gyrolet.mpvrx.ui.browser.dialogs.AudiobookSortDialog
+import app.gyrolet.mpvrx.ui.browser.fab.AppFabMenuItem
+import app.gyrolet.mpvrx.ui.browser.fab.AppToggleFab
+import app.gyrolet.mpvrx.ui.browser.fab.AppToggleFabIcon
 import app.gyrolet.mpvrx.ui.browser.fab.FabPlacement
 import app.gyrolet.mpvrx.ui.components.InlineSearchBar
 import app.gyrolet.mpvrx.ui.icons.AppIcon
@@ -320,6 +320,7 @@ fun AudiobookLibraryContent(isMusicTabMode: Boolean = false) {
       R.string.audiobook_finished,
       R.string.audiobook_not_started,
     )
+  Box(modifier = Modifier.fillMaxSize()) {
   Scaffold(
     contentWindowInsets = FabPlacement.scaffoldInsets(),
     containerColor =
@@ -422,52 +423,6 @@ fun AudiobookLibraryContent(isMusicTabMode: Boolean = false) {
           }
         },
       )
-    },
-    floatingActionButton = {
-      if (!isAbsSource && importing == null) {
-        FloatingActionButtonMenu(
-          modifier = FabPlacement.scaffoldMenu(),
-          expanded = importMenu,
-          button = {
-            TooltipBox(
-              positionProvider =
-                TooltipDefaults.rememberTooltipPositionProvider(
-                  if (importMenu) TooltipAnchorPosition.Start else TooltipAnchorPosition.Above,
-                ),
-              tooltip = { PlainTooltip { Text(stringResource(R.string.ui_toggle_menu)) } },
-              state = rememberTooltipState(),
-            ) {
-              ToggleFloatingActionButton(
-                checked = importMenu,
-                onCheckedChange = { importMenu = it },
-              ) {
-                Icon(
-                  imageVector = if (checkedProgress > 0.5f) Icons.RoundedFilled.Close else Icons.RoundedFilled.Add,
-                  contentDescription = stringResource(R.string.ui_toggle_menu),
-                  modifier = Modifier.animateIcon({ checkedProgress }),
-                )
-              }
-            }
-          },
-        ) {
-          FloatingActionButtonMenuItem(
-            text = { Text(stringResource(R.string.audiobook_import_files)) },
-            icon = { Icon(Icons.RoundedFilled.FileOpen, contentDescription = null) },
-            onClick = {
-              importMenu = false
-              files.launch(arrayOf("*/*"))
-            },
-          )
-          FloatingActionButtonMenuItem(
-            text = { Text(stringResource(R.string.audiobook_import_folder)) },
-            icon = { Icon(Icons.RoundedFilled.FolderOpen, contentDescription = null) },
-            onClick = {
-              importMenu = false
-              folder.launch(null)
-            },
-          )
-        }
-      }
     },
   ) { padding ->
     Column(Modifier.fillMaxSize().padding(padding)) {
@@ -755,6 +710,59 @@ fun AudiobookLibraryContent(isMusicTabMode: Boolean = false) {
         }
       }
     }
+  }
+
+  if (!isAbsSource && importing == null) {
+    app.gyrolet.mpvrx.ui.browser.fab.FabScrollHelper.FabScrim(
+      visible = importMenu,
+      onDismiss = { importMenu = false },
+    )
+    FloatingActionButtonMenu(
+        modifier =
+          Modifier
+            .align(Alignment.BottomEnd)
+            .then(FabPlacement.overlayMenu()),
+        expanded = importMenu,
+        button = {
+          TooltipBox(
+            positionProvider =
+              TooltipDefaults.rememberTooltipPositionProvider(
+                if (importMenu) TooltipAnchorPosition.Start else TooltipAnchorPosition.Above,
+              ),
+            tooltip = { PlainTooltip { Text(stringResource(R.string.ui_toggle_menu)) } },
+            state = rememberTooltipState(),
+          ) {
+            AppToggleFab(
+              checked = importMenu,
+              onCheckedChange = { importMenu = it },
+            ) { checkedProgress ->
+              AppToggleFabIcon(
+                imageVector = if (checkedProgress > 0.5f) Icons.RoundedFilled.Close else Icons.RoundedFilled.Add,
+                checkedProgress = checkedProgress,
+                contentDescription = stringResource(R.string.ui_toggle_menu),
+              )
+            }
+          }
+        },
+      ) {
+        AppFabMenuItem(
+          text = { Text(stringResource(R.string.audiobook_import_files)) },
+          icon = { Icon(Icons.RoundedFilled.FileOpen, contentDescription = null) },
+          onClick = {
+            importMenu = false
+            files.launch(arrayOf("*/*"))
+          },
+        )
+        AppFabMenuItem(
+          text = { Text(stringResource(R.string.audiobook_import_folder)) },
+          icon = { Icon(Icons.RoundedFilled.FolderOpen, contentDescription = null) },
+          onClick = {
+            importMenu = false
+            folder.launch(null)
+          },
+        )
+      }
+  }
   }
 
   if (isSortMenuExpanded) {

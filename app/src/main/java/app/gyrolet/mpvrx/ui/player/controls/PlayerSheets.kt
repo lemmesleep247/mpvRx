@@ -592,7 +592,6 @@ fun PlayerSheets(
         onDismissRequest = onDismissRequest,
         speedControlEnabled = "speed" !in configOwnedOptions,
         pitchCorrectionEnabled = "audio-pitch-correction" !in configOwnedOptions,
-        skipSilenceEnabled = "af" !in configOwnedOptions,
       )
     }
 
@@ -614,6 +613,11 @@ fun PlayerSheets(
       val customRatiosSet by playerPreferences.customAspectRatios.collectAsState()
       val currentRatio by viewModel.currentAspectRatio.composeCollectAsState()
       val currentMode by viewModel.videoAspect.composeCollectAsState()
+      val advancedZoomEnabled by viewModel.advancedZoomEnabled.composeCollectAsState()
+      val videoScaleX by viewModel.videoScaleX.composeCollectAsState()
+      val videoScaleY by viewModel.videoScaleY.composeCollectAsState()
+      val videoPanX by viewModel.videoPanX.composeCollectAsState()
+      val videoPanY by viewModel.videoPanY.composeCollectAsState()
       val customRatios =
         customRatiosSet.mapNotNull { str ->
           val parts = str.split("|")
@@ -646,6 +650,18 @@ fun PlayerSheets(
             viewModel.changeVideoAspect(app.gyrolet.mpvrx.ui.player.VideoAspect.Fit)
           }
         },
+        advancedZoomEnabled = advancedZoomEnabled,
+        videoScaleX = videoScaleX,
+        videoScaleY = videoScaleY,
+        onAdvancedZoomToggle = viewModel::setAdvancedZoomEnabled,
+        onScaleXChange = viewModel::setVideoScaleX,
+        onScaleYChange = viewModel::setVideoScaleY,
+        onResetAdvancedZoom = viewModel::resetAdvancedZoom,
+        videoPanX = videoPanX,
+        videoPanY = videoPanY,
+        onPanXChange = { viewModel.setVideoPan(it, videoPanY) },
+        onPanYChange = { viewModel.setVideoPan(videoPanX, it) },
+        panControlEnabled = setOf("video-pan-x", "video-pan-y").any { it !in configOwnedOptions },
         onDismissRequest = onDismissRequest,
       )
     }

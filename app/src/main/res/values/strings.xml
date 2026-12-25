@@ -42,10 +42,14 @@
   <string name="pref_appearance_amoled_mode_title">AMOLED Black Mode</string>
   <string name="pref_appearance_amoled_mode_summary">Use pure black background for dark themes</string>
   <string name="pref_appearance_liquid_glass_title">Liquid glass</string>
-  <string name="pref_appearance_liquid_glass_summary">Use translucent, refractive surfaces for the mini player and navigation</string>
+  <string name="pref_appearance_liquid_glass_summary">Use translucent, refractive surfaces for navigation, the mini player, and player controls</string>
   <string name="pref_appearance_liquid_glass_summary_unavailable">Available on Android 12 and above</string>
   <string name="pref_liquid_glass_in_hdr_title">Liquid glass in HDR mode</string>
   <string name="pref_liquid_glass_in_hdr_summary">Keep live glass on player controls while HDR output is on. HDR video will look like SDR</string>
+  <string name="pref_liquid_glass_in_video_player_title">Show Liquid Glass in video player</string>
+  <string name="pref_liquid_glass_in_video_player_summary">Use Liquid Glass for video player controls. Turn off to use the standard Material 3 style.</string>
+  <string name="pref_liquid_glass_in_audio_player_title">Show Liquid Glass in audio player</string>
+  <string name="pref_liquid_glass_in_audio_player_summary">Use Liquid Glass for audio player controls. Turn off to use the standard Material 3 style.</string>
   <string name="pref_liquid_glass_in_hdr_warning_title">Use liquid glass in HDR mode?</string>
   <string name="pref_liquid_glass_in_hdr_warning_message">Liquid Glass converts HDR to SDR through TextureView and may use more battery. Turn it off for true HDR.</string>
   <string name="pref_liquid_glass_in_hdr_warning_confirm">Enable anyway</string>
@@ -404,26 +408,12 @@
   <string name="pref_audio_pitch_correction_summary">Keep the original pitch when playback speed changes.</string>
   <string name="pref_audio_volume_normalization_title">Volume normalization</string>
   <string name="pref_audio_volume_normalization_summary">Automatically adjust audio volume to maintain consistent loudness levels</string>
-  <string name="pref_audio_spatial_title">Spatial audio</string>
-  <string name="pref_audio_spatial_summary">Widens stereo tracks for a more immersive feel</string>
-  <string name="pref_audio_skip_silence_title">Skip silence</string>
-  <string name="pref_audio_skip_silence_summary">Shortens silent stretches, such as pauses in podcasts and audiobooks</string>
   <string name="pref_audio_crossfade_title">Crossfade</string>
   <string name="pref_audio_crossfade_summary">Blends the end of each song into the next one in the queue</string>
   <string name="pref_audio_crossfade_value">%1$d s, blends each song into the next one</string>
   <string name="pref_audio_drc_title">Dynamic range compression (DRC)</string>
   <string name="pref_audio_drc_summary">Compress audio dynamic range to boost quiet dialogue and tame loud sounds</string>
   <string name="pref_audio_effects">Audio processing</string>
-  <string name="pref_audio_night_mode">Night mode</string>
-  <string name="pref_audio_night_mode_off">Off</string>
-  <string name="pref_audio_night_mode_light">Light</string>
-  <string name="pref_audio_night_mode_medium">Medium</string>
-  <string name="pref_audio_night_mode_strong">Strong</string>
-  <string name="pref_audio_amplification">Amplification</string>
-  <string name="pref_audio_amplification_value">+%1$s dB</string>
-  <string name="pref_audio_center_mix">Center mix level</string>
-  <string name="pref_audio_center_mix_value">%1$s dB</string>
-  <string name="pref_audio_center_mix_unavailable">Needs a multichannel track</string>
   <string name="pref_music_tabs_title">Music Library Tabs</string>
   <string name="pref_audio_visualizer_style_title">Visualizer style</string>
   <string name="audio_footer_show_artwork">Show album artwork</string>
@@ -523,6 +513,8 @@
   <string name="pref_advanced_dump_logs_summary">Dumps and copies the logs to be shared with the developers</string>
   <string name="pref_advanced_verbose_logging_title">Verbose logging</string>
   <string name="pref_advanced_verbose_logging_summary">Helps in debugging but may hinder performance</string>
+  <string name="pref_advanced_ui_diagnostics_title">UI &amp; animation diagnostics</string>
+  <string name="pref_advanced_ui_diagnostics_summary">Records screen, activity and sheet open/close plus frame timing and jank to a diagnostic log included in log exports. Runs only while verbose logging is also on.</string>
   <string name="pref_advanced_clear_playback_history">Clear playback history</string>
   <string name="pref_advanced_clear_playback_history_confirm_title">Are you sure you want to clear your playback history?</string>
   <string name="pref_advanced_clear_playback_history_confirm_subtitle">This will clear all your previous media\'s playback saved settings</string>
@@ -662,6 +654,25 @@
   <string name="player_aspect_crop">Crop</string>
   <string name="player_aspect_stretch">Stretch</string>
   <string name="player_aspect_display_mode">Display mode</string>
+  <string name="player_sheets_aspect_ratio_advanced_zoom_toggle">Advanced Zoom</string>
+  <string name="player_sheets_aspect_ratio_advanced_zoom_description">Independently stretch or crop the horizontal and vertical axes, useful for removing black bars</string>
+  <string name="player_sheets_aspect_ratio_horizontal_zoom_value">Horizontal Zoom: %1$.2fx</string>
+  <string name="player_sheets_aspect_ratio_vertical_zoom_value">Vertical Zoom: %1$.2fx</string>
+  <string name="player_sheets_aspect_ratio_decrease_horizontal_zoom">Decrease horizontal zoom</string>
+  <string name="player_sheets_aspect_ratio_increase_horizontal_zoom">Increase horizontal zoom</string>
+  <string name="player_sheets_aspect_ratio_decrease_vertical_zoom">Decrease vertical zoom</string>
+  <string name="player_sheets_aspect_ratio_increase_vertical_zoom">Increase vertical zoom</string>
+  <string name="player_sheets_aspect_ratio_reset_horizontal_zoom">Reset horizontal zoom</string>
+  <string name="player_sheets_aspect_ratio_reset_vertical_zoom">Reset vertical zoom</string>
+  <string name="player_sheets_aspect_ratio_reset_advanced_zoom">Reset Advanced Zoom</string>
+  <string name="player_sheets_aspect_ratio_horizontal_position_value">Horizontal Position: %1$.0fpx</string>
+  <string name="player_sheets_aspect_ratio_vertical_position_value">Vertical Position: %1$.0fpx</string>
+  <string name="player_sheets_aspect_ratio_decrease_horizontal_position">Decrease horizontal position</string>
+  <string name="player_sheets_aspect_ratio_increase_horizontal_position">Increase horizontal position</string>
+  <string name="player_sheets_aspect_ratio_decrease_vertical_position">Decrease vertical position</string>
+  <string name="player_sheets_aspect_ratio_increase_vertical_position">Increase vertical position</string>
+  <string name="player_sheets_aspect_ratio_reset_horizontal_position">Reset horizontal position</string>
+  <string name="player_sheets_aspect_ratio_reset_vertical_position">Reset vertical position</string>
   <string name="crash_screen_title">Unexpected error</string>
   <string name="crash_screen_subtitle">An unexpected error occurred in %s. Share the logs in a GitHub issue.</string>
   <string name="crash_screen_logs_title">Crash logs:</string>
@@ -678,7 +689,6 @@
   <string name="crash_screen_report_id">Crash ID: %1$s</string>
   <string name="crash_screen_reset_confirm">This permanently deletes the app database, including playback history, playlists, and library settings. Media files are not deleted. Resetting may not fix the crash.</string>
   <string name="crash_screen_reset_failed">The database could not be reset. No restart was attempted.</string>
-  <string name="timer_picker_enter_timer">Enter time</string>
   <string name="timer_title">Sleep timer</string>
   <string name="timer_remaining">%s remaining</string>
   <string name="timer_one_hour_short">1 hr</string>
@@ -697,6 +707,16 @@
   <string name="pref_player_display_hide_player_control_time">Hide player control time</string>
   <string name="show_splash_ovals_on_double_tap_to_seek">Show ripple on tap seeks</string>
   <string name="show_time_on_double_tap_to_seek">Show seek time</string>
+  <string name="pref_gesture_prevent_seekbar_tap_title">Prevent Seeking on Accidental Taps</string>
+  <string name="pref_gesture_prevent_seekbar_tap_summary">Video will only seek by dragging the seekbar, not by tapping it.</string>
+  <string name="pref_gesture_use_relative_seeking_title">Use Relative Seeking</string>
+  <string name="pref_gesture_use_relative_seeking_summary">Seek relative to drag start position instead of absolute finger position.</string>
+  <string name="pref_player_white_seekbar_title">White video progress bar</string>
+  <string name="pref_player_white_seekbar_summary">Make the video progress bar white in player screen</string>
+  <string name="pref_player_speed_adjusted_remaining_title">Speed-based remaining time</string>
+  <string name="pref_player_speed_adjusted_remaining_summary">Adjust the remaining time by the playback speed (a 2-minute video at 2x shows 1 minute remaining)</string>
+  <string name="pref_appearance_enable_bounce_animation_title">Enable bouncy animations</string>
+  <string name="pref_appearance_enable_bounce_animation_summary">Seekbar animates with a bounce effect while scrubbing</string>
   <string name="player_sheets_frame_navigation_title">Frame Navigation</string>
   <string name="player_sheets_frame_navigation_snapshot_saved" translatable="false">Saved to Pictures/mpvSnaps</string>
   <string name="player_sheets_frame_navigation_include_subtitles">Include subtitles in snapshot</string>
@@ -1326,10 +1346,10 @@
   <string name="hdr_mode_linear_passthrough_description">Sends HDR to this screen. hdr-toys Astra first tone maps each video to the peak brightness of the screen. Needs gpu-next with Vulkan.</string>
   <string name="hdr_mode_bt2100_pq" translatable="false">BT.2100 PQ</string>
   <string name="hdr_mode_pq_short" translatable="false">PQ</string>
-  <string name="hdr_mode_bt2100_pq_description">HDR10-style PQ with Astra tone mapping and Bottosson gamut mapping</string>
+  <string name="hdr_mode_bt2100_pq_description">HDR10-style PQ with Astra tone mapping and Flores gamut mapping</string>
   <string name="hdr_mode_bt2100_hlg" translatable="false">BT.2100 HLG</string>
   <string name="hdr_mode_hlg_short" translatable="false">HLG</string>
-  <string name="hdr_mode_bt2100_hlg_description">HLG HDR through the hdr-toys Astra and Bottosson shader chain</string>
+  <string name="hdr_mode_bt2100_hlg_description">HLG HDR through the hdr-toys Astra and Flores shader chain</string>
   <string name="hdr_mode_bt2020" translatable="false">BT.2020</string>
   <string name="hdr_mode_bt2020_description">BT.2020 / BT.1886 conversion using hdr-toys gamut mapping</string>
   <string name="hdr_mode_linear">Linear HDR</string>
@@ -3369,10 +3389,6 @@
   <string name="pref_blacklist_title">Blacklist</string>
   <string name="pref_whitelist_title">Whitelist</string>
   <string name="pref_whitelist_enable">Enable whitelist</string>
-  <string name="pref_audio_whitelist_enable">Enable audio-only whitelist</string>
-  <string name="pref_audio_whitelist_add">Add audio folder</string>
-  <string name="pref_audio_whitelist_empty">No audio whitelist folders</string>
-  <string name="pref_audio_whitelist_count">%1$d audio folder(s) whitelisted</string>
   <string name="folder_whitelist_scope">Whitelist for</string>
   <string name="pref_whitelist_empty">No whitelisted folders</string>
   <string name="pref_whitelist_count">%1$d whitelisted folders</string>

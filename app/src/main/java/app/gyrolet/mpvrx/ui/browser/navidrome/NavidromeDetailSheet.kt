@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -75,10 +74,7 @@ fun NavidromeDetailSheet(
     containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
   ) {
     LazyColumn(
-      modifier =
-        Modifier
-          .fillMaxWidth()
-          .navigationBarsPadding(),
+      modifier = Modifier.fillMaxWidth(),
       contentPadding = PaddingValues(bottom = 32.dp),
       verticalArrangement = Arrangement.spacedBy(AppConnectedShapeTokens.spacing),
     ) {

@@ -873,6 +873,7 @@ class MediaPlaybackService :
         }
     }
 
+
     serviceScope.launch {
       audioPreferences.ignoreAudioFocus.changes().distinctUntilChanged().collect { ignore ->
         if (mpvAccessReleased) return@collect
