@@ -9,6 +9,7 @@
 
 package app.gyrolet.mpvrx.ui.player.controls.components.panels
 
+import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -42,12 +43,12 @@ import app.gyrolet.mpvrx.ui.player.FongMiMpv
 import app.gyrolet.mpvrx.ui.player.PlaybackSession
 import app.gyrolet.mpvrx.ui.player.applySubtitleLayout
 import app.gyrolet.mpvrx.ui.player.applySubtitleScales
+import app.gyrolet.mpvrx.ui.player.applySubtitleSdhFilter
 import app.gyrolet.mpvrx.ui.player.controls.CARDS_MAX_WIDTH
 import app.gyrolet.mpvrx.ui.player.controls.components.sheets.toFixed
 import app.gyrolet.mpvrx.ui.player.controls.panelCardsColors
 import app.gyrolet.mpvrx.ui.player.subtitleBlendMode
 import app.gyrolet.mpvrx.ui.preferences.components.SwitchPreference
-import app.gyrolet.mpvrx.ui.theme.AppConnectedShapeTokens
 import app.gyrolet.mpvrx.ui.theme.spacing
 import app.gyrolet.mpvrx.ui.utils.currentMpvConfigOverrideOptions
 import me.zhanghai.compose.preference.ProvidePreferenceLocals
@@ -65,10 +66,11 @@ fun SubtitlesMiscellaneousCard(
   val scaleOptions = setOf("sub-scale", "secondary-sub-scale")
   val blendOptions = setOf("blend-subtitles")
   val bidiOptions = setOf("sub-vsfilter-bidi-compat")
+  val sdhFilterOptions = setOf("sub-filter-sdh", "sub-filter-sdh-harder")
   val showShift = FongMiMpv.isBuildSupported
   val shiftOptions = if (showShift) setOf("sub-offset-y", "secondary-sub-offset-y") else emptySet()
   val miscellaneousOptions =
-    layoutOptions + scaleOptions + blendOptions + bidiOptions + shiftOptions
+    layoutOptions + scaleOptions + blendOptions + bidiOptions + sdhFilterOptions + shiftOptions
   var isExpanded by remember { mutableStateOf(true) }
   ExpandableCard(
     isExpanded,
@@ -84,7 +86,7 @@ fun SubtitlesMiscellaneousCard(
     shape = shape,
   ) {
     ProvidePreferenceLocals {
-      Column(verticalArrangement = Arrangement.spacedBy(AppConnectedShapeTokens.spacing)) {
+      Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         var overrideAssSubs by remember {
           mutableStateOf(preferences.overrideAssSubs.get())
         }
@@ -95,13 +97,8 @@ fun SubtitlesMiscellaneousCard(
         val isSecondaryActive =
           (secondarySid ?: PlaybackSession.getPropertyString("secondary-sid")?.toIntOrNull() ?: 0) > 0
         // Scale, position and (FongMi) vertical shift per track, after five switches and before reset.
-        val tilesPerTrack = if (showShift) 3 else 2
-        val secondaryFirstIndex = 4 + tilesPerTrack
-        val connectedItemCount = secondaryFirstIndex + (if (isSecondaryActive) tilesPerTrack else 0) + 1
         SwitchPreference(
           overrideAssSubs,
-          groupIndex = 0,
-          groupSize = connectedItemCount,
           enabled = layoutOptions.none(configOwnedOptions::contains),
           onValueChange = {
             overrideAssSubs = it
@@ -118,8 +115,6 @@ fun SubtitlesMiscellaneousCard(
         }
         SwitchPreference(
           secondaryPinchZoom,
-          groupIndex = 1,
-          groupSize = connectedItemCount,
           enabled = scaleOptions.none(configOwnedOptions::contains),
           onValueChange = {
             secondaryPinchZoom = it
@@ -133,8 +128,6 @@ fun SubtitlesMiscellaneousCard(
         }
         SwitchPreference(
           blendSubtitlesWithVideo,
-          groupIndex = 2,
-          groupSize = connectedItemCount,
           enabled = blendOptions.none(configOwnedOptions::contains),
           onValueChange = {
             blendSubtitlesWithVideo = it
@@ -150,8 +143,6 @@ fun SubtitlesMiscellaneousCard(
         }
         SwitchPreference(
           forceRtlSubtitles,
-          groupIndex = 3,
-          groupSize = connectedItemCount,
           enabled = bidiOptions.none(configOwnedOptions::contains),
           onValueChange = {
             forceRtlSubtitles = it
@@ -162,13 +153,30 @@ fun SubtitlesMiscellaneousCard(
           title = { Text(stringResource(R.string.player_sheets_sub_force_rtl)) },
           summary = { Text(stringResource(R.string.player_sheets_sub_force_rtl_summary)) },
         )
+        var removeHI by remember {
+          mutableStateOf(preferences.removeHI.get())
+        }
+        LaunchedEffect(preferences.removeHI.get()) {
+          removeHI = preferences.removeHI.get()
+        }
+        SwitchPreference(
+          removeHI,
+          enabled = sdhFilterOptions.none(configOwnedOptions::contains),
+          onValueChange = {
+            removeHI = it
+            preferences.removeHI.set(it)
+            applySubtitleSdhFilter(it, reloadSubtitles = true)
+          },
+          title = { Text(stringResource(R.string.pref_subtitles_remove_hi_title)) },
+          summary = { Text(stringResource(R.string.pref_subtitles_remove_hi_summary)) },
+        )
         val subScale by preferences.subScale.collectAsState()
         val subPos by PlaybackSession.propInt["sub-pos"].collectAsState()
         val secondarySubScale by preferences.secondarySubScale.collectAsState()
         val secondarySubPos by PlaybackSession.propInt["secondary-sub-pos"].collectAsState()
         val subShift by preferences.subOffsetY.collectAsState()
         val secondarySubShift by preferences.secondarySubOffsetY.collectAsState()
-        PanelConnectedTile(index = 4, itemCount = connectedItemCount) {
+        PanelControl {
           SliderItem(
             label =
               stringResource(
@@ -190,7 +198,7 @@ fun SubtitlesMiscellaneousCard(
             },
           )
         }
-        PanelConnectedTile(index = 5, itemCount = connectedItemCount) {
+        PanelControl {
           SliderItem(
             label =
               stringResource(
@@ -217,7 +225,7 @@ fun SubtitlesMiscellaneousCard(
           )
         }
         if (showShift) {
-          PanelConnectedTile(index = 6, itemCount = connectedItemCount) {
+          PanelControl {
             SubtitleShiftSlider(
               label =
                 stringResource(
@@ -233,7 +241,7 @@ fun SubtitlesMiscellaneousCard(
           }
         }
         if (isSecondaryActive) {
-          PanelConnectedTile(index = secondaryFirstIndex, itemCount = connectedItemCount) {
+          PanelControl {
             SliderItem(
               label = stringResource(R.string.player_sheets_secondary_sub_scale),
               value = secondarySubScale,
@@ -249,7 +257,7 @@ fun SubtitlesMiscellaneousCard(
               },
             )
           }
-          PanelConnectedTile(index = secondaryFirstIndex + 1, itemCount = connectedItemCount) {
+          PanelControl {
             SliderItem(
               label = stringResource(R.string.player_sheets_secondary_sub_position),
               value = secondarySubPos ?: preferences.secondarySubPos.get(),
@@ -266,7 +274,7 @@ fun SubtitlesMiscellaneousCard(
             )
           }
           if (showShift) {
-            PanelConnectedTile(index = secondaryFirstIndex + 2, itemCount = connectedItemCount) {
+            PanelControl {
               SubtitleShiftSlider(
                 label = stringResource(R.string.player_sheets_secondary_sub_shift),
                 value = secondarySubShift,
@@ -279,7 +287,7 @@ fun SubtitlesMiscellaneousCard(
             }
           }
         }
-        PanelConnectedTile(index = connectedItemCount - 1, itemCount = connectedItemCount) {
+        PanelControl {
           Row(
             modifier =
               Modifier
@@ -305,6 +313,9 @@ fun SubtitlesMiscellaneousCard(
                 val defaultForceRtl = preferences.forceRtlSubtitles.deleteAndGet()
                 forceRtlSubtitles = defaultForceRtl
                 PlaybackSession.setPropertyString("sub-vsfilter-bidi-compat", if (defaultForceRtl) "yes" else "no")
+                val defaultRemoveHI = preferences.removeHI.deleteAndGet()
+                removeHI = defaultRemoveHI
+                applySubtitleSdhFilter(defaultRemoveHI)
                 PlaybackSession.command("sub-reload")
                 if (showShift) {
                   PlaybackSession.setPropertyInt("sub-offset-y", preferences.subOffsetY.deleteAndGet())

@@ -133,7 +133,7 @@ class MPVView(
     val mediaCodecEmbed = decoderPreferences.mediaCodecEmbed.get()
     setTextureRendering(
       shouldUseTextureRendering(
-        liquidGlass = appearancePreferences.liquidGlassEnabled.get(),
+        liquidGlass = appearancePreferences.liquidGlassEnabled.get() && appearancePreferences.liquidGlassInVideoPlayer.get(),
         hdrOutput = decoderPreferences.hdrScreenOutput.get(),
         liquidGlassInHdr = appearancePreferences.liquidGlassInHdr.get(),
         mediaCodecEmbed = mediaCodecEmbed,
@@ -336,6 +336,7 @@ class MPVView(
     val hdrScreenOutputEnabled: Boolean,
     val hdrScreenModePreference: HdrScreenMode,
     val boostSdrToHdr: Boolean,
+    val linearToneMap: LinearToneMap,
     val hardwareDecoderCodecs: List<String>,
     val useYuv420p: Boolean,
     val logLevel: String,
@@ -390,6 +391,7 @@ class MPVView(
       hdrScreenOutputEnabled = decoderPreferences.hdrScreenOutput.get(),
       hdrScreenModePreference = decoderPreferences.hdrScreenMode.get(),
       boostSdrToHdr = decoderPreferences.boostSdrToHdr.get(),
+      linearToneMap = decoderPreferences.linearToneMap.get(),
       hardwareDecoderCodecs = VideoCodecSupportInspector.hardwareDecoderCodecIds(),
       useYuv420p = decoderPreferences.useYUV420P.get(),
       logLevel = if (advancedPreferences.verboseLogging.get()) "v" else "warn",
@@ -515,6 +517,7 @@ class MPVView(
         mode = hdrScreenMode,
         displayPeakNits = hdrToysDisplayPeakNits(context),
         boostSdrToHdr = inputs.boostSdrToHdr,
+        algorithm = inputs.linearToneMap,
       )
     }
 
@@ -676,6 +679,7 @@ class MPVView(
             mode = hdrMode,
             displayPeakNits = hdrToysDisplayPeakNits(context),
             boostSdrToHdr = awaitInitInputs().boostSdrToHdr,
+            preview = HdrPreview(algorithm = awaitInitInputs().linearToneMap),
           )
         }
         applyHdrToysMode(hdrMode)
@@ -1079,6 +1083,9 @@ class MPVView(
       // Auto-detect font provider (system fonts, embedded fonts, etc.)
       add("sub-font-provider" to "auto")
       add("sub-vsfilter-bidi-compat" to if (subtitlesPreferences.forceRtlSubtitles.get()) "yes" else "no")
+      val removeHI = if (subtitlesPreferences.removeHI.get()) "yes" else "no"
+      add("sub-filter-sdh" to removeHI)
+      add("sub-filter-sdh-harder" to removeHI)
 
       // Delay for both primary and secondary (secondary-sub-delay exists in official mpv).
       add("sub-delay" to subDelay)

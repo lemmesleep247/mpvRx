@@ -121,6 +121,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import app.gyrolet.mpvrx.R
+import app.gyrolet.mpvrx.presentation.components.LocalPlaybackSheets
 import app.gyrolet.mpvrx.domain.torrent.TorrentStreamingState
 import app.gyrolet.mpvrx.preferences.AdvancedPreferences
 import app.gyrolet.mpvrx.preferences.AiPreferences
@@ -142,10 +143,12 @@ import app.gyrolet.mpvrx.ui.icons.Icons
 import app.gyrolet.mpvrx.ui.liquidglass.AdaptiveControlsContainer
 import app.gyrolet.mpvrx.ui.liquidglass.LiquidGlassPlayerKind
 import app.gyrolet.mpvrx.ui.liquidglass.LiquidPillButton
+import app.gyrolet.mpvrx.ui.liquidglass.LocalGlassSettings
 import app.gyrolet.mpvrx.ui.liquidglass.LocalKyantPlayerBackdrop
 import app.gyrolet.mpvrx.ui.liquidglass.LocalLiquidGlassPlayerKind
 import app.gyrolet.mpvrx.ui.liquidglass.LocalPlayerHdrOutputEnabled
 import app.gyrolet.mpvrx.ui.liquidglass.LocalPlayerLiquidGlassActive
+import app.gyrolet.mpvrx.ui.liquidglass.collectGlassSettings
 import app.gyrolet.mpvrx.ui.player.ControlsAnimationStyle
 import app.gyrolet.mpvrx.ui.player.DeclaredPlaybackMediaKind
 import app.gyrolet.mpvrx.ui.player.Decoder.Companion.getDecoderFromValue
@@ -338,6 +341,8 @@ internal fun AudioPlayerScreen(
   Box(modifier = modifier.fillMaxSize()) {
     CompositionLocalProvider(
       LocalLiquidGlassPlayerKind provides LiquidGlassPlayerKind.Audio,
+      // Music player keeps the old bottom-sheet presentation; the right-side playback
+      // overlay rail is video-only.
       LocalPlayerLiquidGlassActive provides enableLiquidGlass,
       LocalKyantPlayerBackdrop provides audioBackdrop.takeIf { enableLiquidGlass },
     ) {
@@ -447,6 +452,7 @@ fun PlayerControls(
   val aiEnabled by aiPreferences.enabled.collectAsState()
   val realtimeSubsEnabled by aiPreferences.realtimeSubsEnabled.collectAsState()
   val liquidGlassPreference by appearancePreferences.liquidGlassEnabled.collectAsState()
+  val glassInAudio by appearancePreferences.liquidGlassInAudioPlayer.collectAsState()
   val liquidGlassInVideoPlayer by appearancePreferences.liquidGlassInVideoPlayer.collectAsState()
   val liquidGlassInHdr by appearancePreferences.liquidGlassInHdr.collectAsState()
   val sourceGamma by PlaybackSession.propString["video-params/gamma"].collectAsStateWithLifecycle()
@@ -665,7 +671,7 @@ fun PlayerControls(
   }
   // Audio here shows album art from its own layer, which glass samples without a video renderer.
   val enableLiquidGlass =
-    if (defaultAudioPlayer) liquidGlassPreference && liquidGlassInVideoPlayer else videoLiquidGlass
+    if (defaultAudioPlayer) liquidGlassPreference && glassInAudio else videoLiquidGlass
 
   val playerActivity = LocalActivity.current as PlayerActivity
   val configuration = LocalConfiguration.current
@@ -968,6 +974,7 @@ fun PlayerControls(
 
     CompositionLocalProvider(
       LocalPlayerHdrOutputEnabled provides isHdrOutputEnabled,
+      LocalPlaybackSheets provides true,
       LocalPlayerLiquidGlassActive provides enableLiquidGlass,
       LocalLiquidGlassPlayerKind provides LiquidGlassPlayerKind.Video,
       LocalForceDarkPlayerButtonsBackground provides forceDarkButtonBackground,
@@ -1122,8 +1129,10 @@ fun PlayerControls(
   }
 
   CompositionLocalProvider(
+    LocalGlassSettings provides if (enableLiquidGlass) collectGlassSettings(isHdrOutputEnabled) else null,
     LocalKyantPlayerBackdrop provides playerKyantBackdrop,
     LocalPlayerHdrOutputEnabled provides isHdrOutputEnabled,
+    LocalPlaybackSheets provides true,
     LocalPlayerLiquidGlassActive provides enableLiquidGlass,
     LocalLiquidGlassPlayerKind provides LiquidGlassPlayerKind.Video,
     LocalForceDarkPlayerButtonsBackground provides forceDarkButtonBackground,
@@ -2300,6 +2309,7 @@ fun PlayerControls(
                 val playbackSpeed by PlaybackSession.propFloat["speed"].collectAsStateWithLifecycle()
                 val seekbarStyle by appearancePreferences.seekbarStyle.collectAsState()
                 val useWavySeekbar by playerPreferences.useWavySeekbar.collectAsState()
+                val relativeSeek by gesturePreferences.useRelativeSeeking.collectAsState()
                 val displayedSeekbarPosition = precisePosition
                 val isPlayerSeeking = isSeeking || (mpvSeekingState.value ?: false)
                 // Memoize the immutable copies so they are not reallocated on every position
@@ -2342,14 +2352,14 @@ fun PlayerControls(
                   remaining = effectiveRemaining,
                   speed = playbackSpeed ?: 1f,
                   onValueChange = {
-                    isSeeking = true
-                    resetControlsTimestamp.value = System.currentTimeMillis()
-                    viewModel.scrubTo(it)
+                    // isSeeking already suspends auto-hide. Restart its timer only on release.
+                    if (!isSeeking) isSeeking = true
+                    if (relativeSeek) viewModel.previewVideoSeek(it) else viewModel.scrubTo(it)
                   },
                   onValueChangeFinished = { targetPosition ->
                     isSeeking = false
                     resetControlsTimestamp.value = System.currentTimeMillis()
-                    viewModel.seekFromScrub(targetPosition)
+                    viewModel.seekFromScrub(targetPosition, relativeVideo = relativeSeek)
                     viewModel.showControls()
                   },
                   timersInverted = Pair(false, invertDuration),

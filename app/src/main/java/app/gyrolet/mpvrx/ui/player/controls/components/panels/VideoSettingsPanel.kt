@@ -9,17 +9,20 @@
 
 package app.gyrolet.mpvrx.ui.player.controls.components.panels
 
+import androidx.compose.ui.unit.dp
+import app.gyrolet.mpvrx.presentation.components.TrackShape
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import app.gyrolet.mpvrx.R
-import app.gyrolet.mpvrx.ui.theme.AppConnectedShapeTokens
-import app.gyrolet.mpvrx.ui.theme.ConnectedLayout
-import app.gyrolet.mpvrx.ui.theme.rememberConnectedShape
 import app.gyrolet.mpvrx.ui.theme.spacing
 
 @Composable
@@ -27,22 +30,38 @@ fun VideoSettingsPanel(
   onDismissRequest: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
-  DraggablePanel(
+  PlaybackPanel(
+    onDismissRequest = onDismissRequest,
     modifier = modifier,
     header = {
-      DraggablePanelHeader(
+      PlaybackPanelHeader(
         title = stringResource(R.string.player_sheets_video_settings_title),
         onDismissRequest = onDismissRequest,
       )
     },
   ) {
-    Column(
-      Modifier.padding(MaterialTheme.spacing.medium),
-      verticalArrangement = Arrangement.spacedBy(AppConnectedShapeTokens.spacing),
-    ) {
-      VideoSettingsFilterPresetsCard(shape = rememberConnectedShape(0, 3, ConnectedLayout.Vertical))
-      VideoSettingsFiltersCard(shape = rememberConnectedShape(1, 3, ConnectedLayout.Vertical))
-      VideoSettingsDebandCard(shape = rememberConnectedShape(2, 3, ConnectedLayout.Vertical))
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+      val wide = maxWidth >= 500.dp
+      Column(
+        Modifier.padding(MaterialTheme.spacing.medium),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        // Presets span the full width (their chips reflow to one row); below them
+        // Filters and Deband sit side by side in the wide rail.
+        VideoSettingsFilterPresetsCard(shape = TrackShape)
+        if (wide) {
+          Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            Box(Modifier.weight(1f)) { VideoSettingsFiltersCard(shape = TrackShape) }
+            Box(Modifier.weight(1f)) { VideoSettingsDebandCard(shape = TrackShape) }
+          }
+        } else {
+          VideoSettingsFiltersCard(shape = TrackShape)
+          VideoSettingsDebandCard(shape = TrackShape)
+        }
+      }
     }
   }
 }

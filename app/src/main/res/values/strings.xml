@@ -392,7 +392,10 @@
   <string name="pref_subtitles_font_copy_failed">Could not load fonts: %1$s</string>
   <string name="pref_subtitles_autoload_title">Automatically load subtitles</string>
   <string name="pref_subtitles_autoload_summary">Automatically find matching subtitles beside the video and up to two subfolders deep.</string>
+  <string name="pref_subtitles_remove_hi_title">Remove HI</string>
+  <string name="pref_subtitles_remove_hi_summary">Remove hearing impaired (SDH) cues while rendering regular subtitles</string>
   <string name="pref_subtitles_search_online">Online Subtitle Search…</string>
+  <string name="track_all_languages">All languages</string>
   <string name="pref_subtitles_search_languages">Subtitle Languages</string>
   <string name="all_languages">All (Selective Filtering)</string>
   <string name="pref_subtitles_clear_downloads">Clear Subtitle Downloads</string>
@@ -514,7 +517,9 @@
   <string name="pref_advanced_verbose_logging_title">Verbose logging</string>
   <string name="pref_advanced_verbose_logging_summary">Helps in debugging but may hinder performance</string>
   <string name="pref_advanced_ui_diagnostics_title">UI &amp; animation diagnostics</string>
-  <string name="pref_advanced_ui_diagnostics_summary">Records screen, activity and sheet open/close plus frame timing and jank to a diagnostic log included in log exports. Runs only while verbose logging is also on.</string>
+  <string name="crash_save_to_config">Save crash report to config folder</string>
+  <string name="crash_config_saved">Report saved in the crashes subfolder of your configuration folder.</string>
+  <string name="pref_advanced_ui_diagnostics_summary">Record navigation, frame timing and animation stalls in the debug log.</string>
   <string name="pref_advanced_clear_playback_history">Clear playback history</string>
   <string name="pref_advanced_clear_playback_history_confirm_title">Are you sure you want to clear your playback history?</string>
   <string name="pref_advanced_clear_playback_history_confirm_subtitle">This will clear all your previous media\'s playback saved settings</string>
@@ -1354,7 +1359,11 @@
   <string name="hdr_mode_bt2020_description">BT.2020 / BT.1886 conversion using hdr-toys gamut mapping</string>
   <string name="hdr_mode_linear">Linear HDR</string>
   <string name="hdr_mode_linear_short">Linear</string>
-  <string name="hdr_mode_linear_description">Native linear HDR. Inverse tone mapping stays on and tone mapping is locked to Clip.</string>
+  <string name="hdr_preview_peak">Target peak · %1$s</string>
+  <string name="hdr_preview_nits">%1$d nits</string>
+  <string name="hdr_preview_default">Default</string>
+  <string name="hdr_preview_reset">Reset</string>
+  <string name="hdr_mode_linear_description">Native HDR with inverse tone mapping.</string>
   <string name="hdr_linear_inverse_ownership">The app locks this to yes for Linear HDR. Assign it to mpv.conf to control it yourself.</string>
   <string name="hdr_linear_tone_ownership">The app locks this to clip for Linear HDR. Assign it to mpv.conf to control it yourself.</string>
   <string name="pref_section_support">Support</string>

@@ -24,6 +24,7 @@ import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -68,8 +69,8 @@ import app.gyrolet.mpvrx.preferences.getPlayerButtonLabel
 import app.gyrolet.mpvrx.ui.icons.Icon
 import app.gyrolet.mpvrx.ui.icons.Icons
 import app.gyrolet.mpvrx.ui.player.controls.components.LocalBorderlessPlayerControls
-import app.gyrolet.mpvrx.ui.player.controls.components.panels.DraggablePanel
-import app.gyrolet.mpvrx.ui.player.controls.components.panels.DraggablePanelHeader
+import app.gyrolet.mpvrx.ui.player.controls.components.panels.PlaybackPanel
+import app.gyrolet.mpvrx.ui.player.controls.components.panels.PlaybackPanelHeader
 import app.gyrolet.mpvrx.ui.player.controls.components.tvFocusGroup
 import app.gyrolet.mpvrx.ui.player.controls.components.tvFocusHighlight
 import app.gyrolet.mpvrx.ui.theme.AppConnectedControlShapeTokens
@@ -145,32 +146,8 @@ internal fun PlayerControlDrawer(
     AnimatedVisibility(
       visible = panelVisible,
       modifier = Modifier.fillMaxSize(),
-      enter =
-        if (reducedMotion) {
-          fadeIn(animationSpec = tween(90))
-        } else {
-          fadeIn(animationSpec = AppMotion.Effect.Alpha) +
-            slideInHorizontally(
-              animationSpec =
-                spring(
-                  dampingRatio = AppMotion.Spatial.Expressive.dampingRatio,
-                  stiffness = AppMotion.Spatial.Expressive.stiffness,
-                ),
-            ) { it / 3 }
-        },
-      exit =
-        if (reducedMotion) {
-          fadeOut(animationSpec = tween(70))
-        } else {
-          fadeOut(animationSpec = AppMotion.Effect.Alpha) +
-            slideOutHorizontally(
-              animationSpec =
-                spring(
-                  dampingRatio = AppMotion.Spatial.Standard.dampingRatio,
-                  stiffness = AppMotion.Spatial.Standard.stiffness,
-                ),
-            ) { it / 3 }
-        },
+      enter = fadeIn(tween(if (reducedMotion) 90 else 250)),
+      exit = fadeOut(tween(if (reducedMotion) 70 else 200)),
     ) {
       PlayerControlPanel(
         buttons = buttons,
@@ -282,8 +259,11 @@ private fun PlayerControlPanel(
   val parentClickEvent = LocalPlayerButtonsClickEvent.current
   val parentClickEventCurrent by rememberUpdatedState(parentClickEvent)
 
-  DraggablePanel(
+  PlaybackPanel(
+    onDismissRequest = onDismissRequest,
     modifier = Modifier.fillMaxSize(),
+    // Wider rail so every drawer button fits in a 4-column grid without scrolling.
+    maxPanelWidth = 640.dp,
     header = { PlayerControlPanelHeader(onDismissRequest) },
   ) {
     CompositionLocalProvider(
@@ -304,7 +284,7 @@ private fun PlayerControlPanel(
 
 @Composable
 private fun PlayerControlPanelHeader(onDismissRequest: () -> Unit) {
-  DraggablePanelHeader(
+  PlaybackPanelHeader(
     title = stringResource(R.string.pref_player_controls_drawer_title),
     onDismissRequest = onDismissRequest,
   )
@@ -316,43 +296,48 @@ private fun PlayerControlPanelContent(
   activeButtons: Set<PlayerButton>,
   renderButton: @Composable (PlayerButton) -> Unit,
 ) {
-  // A weighted 3-column grid never wraps because of density, font scale, or icon sizes.
-  // Fixed rows preserve control order; the final row never stretches missing cells.
+  // A weighted grid never wraps because of density, font scale, or icon sizes. The column
+  // count follows the (widened) panel width so all buttons fit without scrolling; fixed
+  // rows preserve control order and the final row never stretches missing cells.
   val screenHeight = LocalConfiguration.current.screenHeightDp.dp
-  val tileHeight = ((screenHeight - 148.dp) / 3f).coerceIn(68.dp, 104.dp)
+  BoxWithConstraints(Modifier.fillMaxWidth()) {
+    val columnCount = if (maxWidth >= 480.dp) 4 else PANEL_COLUMN_COUNT
+    val rowCount = ((buttons.size + columnCount - 1) / columnCount).coerceAtLeast(1)
+    val tileHeight = ((screenHeight - 148.dp) / rowCount.toFloat()).coerceIn(64.dp, 104.dp)
 
-  Column(
-    modifier =
-      Modifier
-        .fillMaxWidth()
-        .padding(start = 16.dp, end = 16.dp, bottom = 20.dp)
-        .tvFocusGroup(),
-    verticalArrangement = Arrangement.spacedBy(AppConnectedControlShapeTokens.spacing),
-  ) {
-    buttons.chunked(PANEL_COLUMN_COUNT).forEachIndexed { rowIndex, rowButtons ->
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(AppConnectedControlShapeTokens.spacing),
-      ) {
-        rowButtons.forEachIndexed { columnIndex, button ->
-          PlayerControlTile(
-            button = button,
-            active = button in activeButtons,
-            renderButton = renderButton,
-            tileHeight = tileHeight,
-            shape =
-              rememberConnectedShape(
-                index = rowIndex * PANEL_COLUMN_COUNT + columnIndex,
-                itemCount = buttons.size,
-                layout = ConnectedLayout.Grid,
-                columns = PANEL_COLUMN_COUNT,
-                tokens = AppConnectedControlShapeTokens,
-              ),
-            modifier = Modifier.weight(1f),
-          )
-        }
-        repeat(PANEL_COLUMN_COUNT - rowButtons.size) {
-          Spacer(Modifier.weight(1f))
+    Column(
+      modifier =
+        Modifier
+          .fillMaxWidth()
+          .padding(start = 16.dp, end = 16.dp, bottom = 20.dp)
+          .tvFocusGroup(),
+      verticalArrangement = Arrangement.spacedBy(AppConnectedControlShapeTokens.spacing),
+    ) {
+      buttons.chunked(columnCount).forEachIndexed { rowIndex, rowButtons ->
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(AppConnectedControlShapeTokens.spacing),
+        ) {
+          rowButtons.forEachIndexed { columnIndex, button ->
+            PlayerControlTile(
+              button = button,
+              active = button in activeButtons,
+              renderButton = renderButton,
+              tileHeight = tileHeight,
+              shape =
+                rememberConnectedShape(
+                  index = rowIndex * columnCount + columnIndex,
+                  itemCount = buttons.size,
+                  layout = ConnectedLayout.Grid,
+                  columns = columnCount,
+                  tokens = AppConnectedControlShapeTokens,
+                ),
+              modifier = Modifier.weight(1f),
+            )
+          }
+          repeat(columnCount - rowButtons.size) {
+            Spacer(Modifier.weight(1f))
+          }
         }
       }
     }

@@ -9,8 +9,13 @@
 
 package app.gyrolet.mpvrx.ui.player.controls.components.panels
 
+import androidx.compose.ui.unit.dp
+import app.gyrolet.mpvrx.presentation.components.TrackShape
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
@@ -19,9 +24,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import app.gyrolet.mpvrx.R
 import app.gyrolet.mpvrx.ui.player.PlayerViewModel
-import app.gyrolet.mpvrx.ui.theme.AppConnectedShapeTokens
-import app.gyrolet.mpvrx.ui.theme.ConnectedLayout
-import app.gyrolet.mpvrx.ui.theme.rememberConnectedShape
 import app.gyrolet.mpvrx.ui.theme.spacing
 
 @Composable
@@ -30,28 +32,57 @@ fun SubtitleSettingsPanel(
   onDismissRequest: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
-  DraggablePanel(
+  PlaybackPanel(
+    onDismissRequest = onDismissRequest,
     modifier = modifier,
     header = {
-      DraggablePanelHeader(
+      PlaybackPanelHeader(
         title = stringResource(R.string.player_sheets_subtitles_settings_title),
         onDismissRequest = onDismissRequest,
       )
     },
   ) {
-    Column(
-      Modifier.fillMaxWidth().padding(MaterialTheme.spacing.medium),
-      verticalArrangement = Arrangement.spacedBy(AppConnectedShapeTokens.spacing),
-    ) {
-      SubtitleSettingsTypographyCard(
-        viewModel = viewModel,
-        shape = rememberConnectedShape(0, 3, ConnectedLayout.Vertical),
-      )
-      SubtitleSettingsColorsCard(
-        viewModel = viewModel,
-        shape = rememberConnectedShape(1, 3, ConnectedLayout.Vertical),
-      )
-      SubtitlesMiscellaneousCard(shape = rememberConnectedShape(2, 3, ConnectedLayout.Vertical))
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+      if (maxWidth >= 500.dp) {
+        // Wide rail: Typography gets its own column, Colors + Miscellaneous stack in
+        // the second column, instead of three full-width cards scrolling one by one.
+        Row(
+          Modifier.fillMaxWidth().padding(MaterialTheme.spacing.medium),
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          Box(Modifier.weight(1f)) {
+            SubtitleSettingsTypographyCard(
+              viewModel = viewModel,
+              shape = TrackShape,
+            )
+          }
+          Column(
+            Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            SubtitleSettingsColorsCard(
+              viewModel = viewModel,
+              shape = TrackShape,
+            )
+            SubtitlesMiscellaneousCard(shape = TrackShape)
+          }
+        }
+      } else {
+        Column(
+          Modifier.fillMaxWidth().padding(MaterialTheme.spacing.medium),
+          verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          SubtitleSettingsTypographyCard(
+            viewModel = viewModel,
+            shape = TrackShape,
+          )
+          SubtitleSettingsColorsCard(
+            viewModel = viewModel,
+            shape = TrackShape,
+          )
+          SubtitlesMiscellaneousCard(shape = TrackShape)
+        }
+      }
     }
   }
 }

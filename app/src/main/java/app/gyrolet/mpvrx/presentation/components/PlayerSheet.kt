@@ -148,8 +148,13 @@ fun PlayerSheet(
   subtitle: String? = null,
   showDragHandle: Boolean = true,
   scrollHeaderActions: Boolean = false,
+  overlayCloseButton: Boolean = true,
   content: @Composable () -> Unit,
 ) {
+  if (LocalPlaybackSheets.current) {
+    PlaybackOptions(onDismissRequest, confirmDismiss, title, subtitle, modifier, customMaxWidth, actions, overlayCloseButton, content)
+    return
+  }
   val window = sheetWindow()
   val television = window.television
   val liquidGlassEnabled = playerGlassSurfaceEnabled()
@@ -585,6 +590,11 @@ fun PlayerSheetSectionHeader(
   title: String,
   modifier: Modifier = Modifier,
 ) {
+  if (LocalOverlayStyle.current) {
+    Text(title, modifier.padding(horizontal = 12.dp, vertical = 10.dp).semantics { heading() },
+      color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelLarge)
+    return
+  }
   Row(
     modifier =
       modifier
@@ -641,11 +651,9 @@ fun PlayerSheetAction(
         modifier = Modifier.size(22.dp),
         tint =
           if (enabled && highlighted) {
-            if (LocalPlayerGlassSurfaceActive.current) {
-              MaterialTheme.colorScheme.onSurface
-            } else {
-              MaterialTheme.colorScheme.primary
-            }
+            // Highlighted means the Monet accent, even on a glass surface: onSurface
+            // is the resting tint there, so branching on glass made active states invisible.
+            MaterialTheme.colorScheme.primary
           } else {
             androidx.compose.material3.LocalContentColor.current
           },

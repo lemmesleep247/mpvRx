@@ -21,7 +21,7 @@ import app.gyrolet.mpvrx.preferences.MpvConfigOverridePolicy
  * Available HDR screen output modes.
  *
  * Every mode below owns the mpv HDR/color-output state needed by its pipeline. Linear HDR requires
- * inverse tone mapping and clipping; the other modes restore automatic tone mapping.
+ * inverse tone mapping with the saved algorithm. Other modes use their own tone mapping.
  *
  * - [OFF]                — restore mpv's normal automatic SDR/HDR handling.
  * - [LINEAR_PASSTHROUGH] — hdr-toys pipeline that sends PQ HDR to an HDR display.
@@ -151,11 +151,12 @@ internal fun hdrScreenOutputSettings(
   displayPeakNits: Int = HDR_TOYS_MAX_REFERENCE_WHITE_NITS,
   boostSdrToHdr: Boolean = false,
   nativePq: Boolean = false,
+  algorithm: LinearToneMap = LinearToneMap.Clip,
 ): List<Pair<String, String>> {
   val settings =
     when (mode) {
       HdrScreenMode.OFF -> offSettings(nativePq)
-      HdrScreenMode.LINEAR -> linearHdrSettings()
+      HdrScreenMode.LINEAR -> linearHdrSettings(algorithm)
       else -> hdrToysSettings(checkNotNull(mode.hdrToysProfile), displayPeakNits)
     }
 
@@ -224,7 +225,7 @@ private fun hdrToysSettings(
     shaderOptions = profile.shaderOptionsValue(displayPeakNits),
   )
 
-private fun linearHdrSettings(): List<Pair<String, String>> =
+private fun linearHdrSettings(algorithm: LinearToneMap): List<Pair<String, String>> =
   commonSettings(
     // Preserve the existing mpv-native HDR rendering policy, but reset every target value that a
     // previous hdr-toys mode may have overridden. Without these resets Linear HDR depends on
@@ -237,16 +238,35 @@ private fun linearHdrSettings(): List<Pair<String, String>> =
     inverseToneMapping = "yes",
     hdrComputePeak = "yes",
     shaderOptions = "",
-    toneMapping = "clip",
+    toneMapping = algorithm.option,
   )
 
+internal enum class LinearToneMap(val option: String) {
+  Clip("clip"),
+  Auto("auto"),
+  Spline("spline"),
+  Bt2390("bt.2390"),
+  Bt2446a("bt.2446a"),
+  Reinhard("reinhard"),
+  Mobius("mobius"),
+  Hable("hable"),
+  Gamma("gamma"),
+  Linear("linear"),
+}
+
+internal data class HdrPreview(
+  val peakNits: Int? = null,
+  val algorithm: LinearToneMap = LinearToneMap.Clip,
+)
+
 /** Apply HDR settings as mpv init-time options (before playback starts). */
-fun applyHdrScreenOutputOptions(
+internal fun applyHdrScreenOutputOptions(
   mode: HdrScreenMode,
   displayPeakNits: Int,
   boostSdrToHdr: Boolean = false,
+  algorithm: LinearToneMap,
 ) {
-  hdrScreenOutputSettings(mode, displayPeakNits, boostSdrToHdr).forEach { (property, value) ->
+  hdrScreenOutputSettings(mode, displayPeakNits, boostSdrToHdr, algorithm = algorithm).forEach { (property, value) ->
     PlaybackSession.setOptionString(property, value)
   }
 }
@@ -258,17 +278,25 @@ fun applyHdrScreenOutputOptions(
  * idempotent and independent of their previous state. gpu-next marks these options UPDATE_VIDEO,
  * therefore property writes trigger the renderer to rebuild its video output state.
  */
-fun applyHdrScreenOutputProperties(
+internal fun applyHdrScreenOutputProperties(
   mode: HdrScreenMode,
   displayPeakNits: Int,
   boostSdrToHdr: Boolean = false,
+  preview: HdrPreview = HdrPreview(),
 ) {
   val nativePq =
     mode == HdrScreenMode.OFF && FongMiMpv.isBuildSupported &&
       PlaybackSession.videoOutput == "gpu-next" &&
       PlaybackSession.getPropertyString("video-params/gamma") == "pq"
   val changedOptions =
-    hdrScreenOutputSettings(mode, displayPeakNits, boostSdrToHdr, nativePq)
+    hdrScreenOutputSettings(mode, displayPeakNits, boostSdrToHdr, nativePq, preview.algorithm)
+      .map { (property, value) ->
+        property to when {
+          property == "target-peak" && preview.peakNits != null && (nativePq || mode != HdrScreenMode.OFF) ->
+            preview.peakNits.coerceIn(100, 1000).toString()
+          else -> value
+        }
+      }
       .filter { (property, value) ->
         !MpvConfigOverridePolicy.isOwnedByMpvConf(property) &&
           PlaybackSession.getPropertyString(property) != value

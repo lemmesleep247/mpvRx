@@ -37,6 +37,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -76,10 +79,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.gyrolet.mpvrx.R
 import app.gyrolet.mpvrx.domain.media.model.Video
 import app.gyrolet.mpvrx.domain.thumbnail.ThumbnailRepository
 import app.gyrolet.mpvrx.preferences.preference.collectAsState
+import app.gyrolet.mpvrx.presentation.components.LocalPlaybackSheets
 import app.gyrolet.mpvrx.presentation.components.PlayerSheet
 import app.gyrolet.mpvrx.presentation.components.PlayerSheetAction
 import app.gyrolet.mpvrx.presentation.components.RemoteImage
@@ -332,6 +337,10 @@ fun PlaylistSheet(
 
   // Scroll state for the playlist
   val lazyListState = rememberLazyListState()
+  val gridState = rememberLazyGridState()
+  // Video overlay only: grid mode becomes a proper multi-row grid filling the widened
+  // right rail. The old bottom sheet (music player) keeps the single-row LazyRow below.
+  val useOverlayGrid = LocalPlaybackSheets.current && !isListMode && !isPortrait
 
   // Find the currently playing item index - tracks changes in playlist items
   val playingItemIndex = remember(playlist) { playlist.indexOfFirst { it.isPlaying } }
@@ -341,9 +350,16 @@ fun PlaylistSheet(
 
   // Position the initial item without competing with the sheet entrance animation. Animate only
   // actual track changes: moving the playing row must not scroll it back to the top.
-  LaunchedEffect(playingItemKey) {
+  LaunchedEffect(playingItemKey, isListMode) {
     if (playingItemIndex >= 0) {
-      if (hasPositionedInitialPlayingItem) {
+      if (useOverlayGrid) {
+        if (hasPositionedInitialPlayingItem) {
+          gridState.animateScrollToItem(playingItemIndex)
+        } else {
+          gridState.scrollToItem(playingItemIndex)
+          hasPositionedInitialPlayingItem = true
+        }
+      } else if (hasPositionedInitialPlayingItem) {
         val distanceFromVisibleItem = playingItemIndex - lazyListState.firstVisibleItemIndex
         if (abs(distanceFromVisibleItem) > PLAYLIST_SCROLL_APPROACH_ITEMS) {
           val approachOffset =
@@ -373,7 +389,13 @@ fun PlaylistSheet(
     leadingIcon = Icons.RoundedFilled.QueueMusic,
     actions = {
       onOpenSleepTimer?.let {
-        PlayerSheetAction(Icons.RoundedFilled.MoonStars, stringResource(R.string.timer_title), it)
+        val sleepTimerRemaining by PlaybackSession.sleepTimerRemaining.collectAsStateWithLifecycle()
+        PlayerSheetAction(
+          Icons.RoundedFilled.MoonStars,
+          stringResource(R.string.timer_title),
+          it,
+          highlighted = sleepTimerRemaining > 0,
+        )
       }
       PlayerSheetAction(Icons.RoundedFilled.PlaylistAdd, stringResource(R.string.save_queue_as_playlist), {
         showAddToPlaylistDialog =
@@ -388,10 +410,10 @@ fun PlaylistSheet(
       }
     },
     customMaxWidth =
-      if (!isPortrait && !isListMode && configuration.smallestScreenWidthDp >= 600) {
-        1280.dp
-      } else {
-        null
+      when {
+        useOverlayGrid -> 960.dp
+        !isPortrait && !isListMode && configuration.smallestScreenWidthDp >= 600 -> 1280.dp
+        else -> null
       },
     isSwipeActive = isSwipeActive,
     swipeOffset = swipeOffset,
@@ -524,6 +546,36 @@ fun PlaylistSheet(
                 isSwipeRemovalEnabled = swipeRemovalEnabled,
               )
             }
+          }
+        }
+      } else if (useOverlayGrid) {
+        LazyVerticalGrid(
+          columns = GridCells.Adaptive(minSize = 170.dp),
+          state = gridState,
+          modifier = Modifier.fillMaxWidth(),
+          contentPadding =
+            PaddingValues(
+              horizontal = MaterialTheme.spacing.medium,
+              vertical = MaterialTheme.spacing.small,
+            ),
+          horizontalArrangement = Arrangement.spacedBy(AppConnectedShapeTokens.spacing),
+          verticalArrangement = Arrangement.spacedBy(AppConnectedShapeTokens.spacing),
+        ) {
+          items(
+            playlist.size,
+            key = { playlist[it].queueEntryId },
+            contentType = { "playlist_grid_item" },
+          ) { index ->
+            val item = playlist[index]
+            PlaylistTrackGridItem(
+              item = item,
+              thumbnailRepository = thumbnailRepository,
+              onClick = { onItemClick(item) },
+              skipThumbnail = false,
+              isAudioOnly = isAudioOnly,
+              cardWidth = Dp.Unspecified,
+              modifier = Modifier.fillMaxWidth(),
+            )
           }
         }
       } else {
@@ -914,7 +966,7 @@ fun PlaylistTrackGridItem(
   Surface(
     modifier =
       modifier
-        .width(cardWidth)
+        .then(if (cardWidth == Dp.Unspecified) Modifier.fillMaxWidth() else Modifier.width(cardWidth))
         .clip(shape)
         .clickable(onClick = onClick),
     color =
@@ -937,7 +989,7 @@ fun PlaylistTrackGridItem(
             .then(
               if (isAudioItem) {
                 Modifier.aspectRatio(1f)
-              } else if (cardWidth < 200.dp) {
+              } else if (cardWidth == Dp.Unspecified || cardWidth < 200.dp) {
                 Modifier.aspectRatio(16f / 9f)
               } else {
                 Modifier.height(112.dp)
