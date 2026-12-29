@@ -42,12 +42,14 @@ import app.gyrolet.mpvrx.preferences.MpvConfigControlledFeatures
 import app.gyrolet.mpvrx.preferences.MpvConfigOverride
 import app.gyrolet.mpvrx.preferences.preference.collectAsState
 import app.gyrolet.mpvrx.presentation.components.LocalPlaybackSheets
+import app.gyrolet.mpvrx.presentation.components.PlaybackSlide
 import app.gyrolet.mpvrx.presentation.crash.UiDiagnostics
 import app.gyrolet.mpvrx.repository.subtitle.OnlineSubtitleSearchMode
 import app.gyrolet.mpvrx.ui.browser.dialogs.subtitlePickerExtensions
 import app.gyrolet.mpvrx.ui.components.AppToast as Toast
 import app.gyrolet.mpvrx.ui.mediainfo.PlaybackMediaInfoSheet
 import app.gyrolet.mpvrx.ui.player.Decoder
+import app.gyrolet.mpvrx.ui.player.MediaCodecEmbed
 import app.gyrolet.mpvrx.ui.player.Panels
 import app.gyrolet.mpvrx.ui.player.PlaybackSession
 import app.gyrolet.mpvrx.ui.player.PlayerViewModel
@@ -149,35 +151,37 @@ fun PlayerSheets(
       (enter togetherWith AppMotion.Sheet.exit(slideFromEnd, reducedMotion)).using(SizeTransform(clip = false))
     },
   ) { currentSheet ->
-    PlayerSheetContent(
-      sheetShown = currentSheet,
-      viewModel = viewModel,
-      subtitles = subtitles,
-      onAddSubtitle = onAddSubtitle,
-      onToggleSubtitle = onToggleSubtitle,
-      isSubtitleSelected = isSubtitleSelected,
-      subtitleSelectionIndicator = subtitleSelectionIndicator,
-      onRemoveSubtitle = onRemoveSubtitle,
-      audioTracks = audioTracks,
-      onAddAudio = onAddAudio,
-      onSelectAudio = onSelectAudio,
-      chapter = chapter,
-      chapters = chapters,
-      onSeekToChapter = onSeekToChapter,
-      decoder = decoder,
-      onUpdateDecoder = onUpdateDecoder,
-      speed = speed,
-      speedPresets = speedPresets,
-      onSpeedChange = onSpeedChange,
-      onAddSpeedPreset = onAddSpeedPreset,
-      onRemoveSpeedPreset = onRemoveSpeedPreset,
-      onStartSleepTimer = onStartSleepTimer,
-      onOpenPanel = onOpenPanel,
-      onShowSheet = onShowSheet,
-      onDismissRequest = onDismissRequest,
-      statisticsAvailable = statisticsAvailable,
-      qualityDownloadAction = qualityDownloadAction,
-    )
+    PlaybackSlide(enabled = currentSheet != Sheets.None && slideFromEnd && !reducedMotion) {
+      PlayerSheetContent(
+        sheetShown = currentSheet,
+        viewModel = viewModel,
+        subtitles = subtitles,
+        onAddSubtitle = onAddSubtitle,
+        onToggleSubtitle = onToggleSubtitle,
+        isSubtitleSelected = isSubtitleSelected,
+        subtitleSelectionIndicator = subtitleSelectionIndicator,
+        onRemoveSubtitle = onRemoveSubtitle,
+        audioTracks = audioTracks,
+        onAddAudio = onAddAudio,
+        onSelectAudio = onSelectAudio,
+        chapter = chapter,
+        chapters = chapters,
+        onSeekToChapter = onSeekToChapter,
+        decoder = decoder,
+        onUpdateDecoder = onUpdateDecoder,
+        speed = speed,
+        speedPresets = speedPresets,
+        onSpeedChange = onSpeedChange,
+        onAddSpeedPreset = onAddSpeedPreset,
+        onRemoveSpeedPreset = onRemoveSpeedPreset,
+        onStartSleepTimer = onStartSleepTimer,
+        onOpenPanel = onOpenPanel,
+        onShowSheet = onShowSheet,
+        onDismissRequest = onDismissRequest,
+        statisticsAvailable = statisticsAvailable,
+        qualityDownloadAction = qualityDownloadAction,
+      )
+    }
   }
 }
 
@@ -662,7 +666,8 @@ private fun PlayerSheetContent(
         onEnterEqualizerSheet = { onShowSheet(Sheets.Equalizer) },
         anime4KUiState = anime4KUiState,
         onAnime4KModeSelected = viewModel::selectAnime4KMode,
-        filtersEnabled = MpvConfigOverride.VIDEO_FILTERS.optionNames.any { it !in configOwnedOptions },
+        filtersEnabled = !MediaCodecEmbed.isActiveForControls() &&
+          MpvConfigOverride.VIDEO_FILTERS.optionNames.any { it !in configOwnedOptions },
         equalizerEnabled = "af" !in configOwnedOptions,
         anime4KEnabled = MpvConfigControlledFeatures.ANIME4K.none(configOwnedOptions::contains),
         showStatistics = statisticsAvailable,
@@ -818,7 +823,11 @@ private fun PlayerSheetContent(
             playlist = playlistImmutable,
             onDismissRequest = onDismissRequest,
             onItemClick = { item ->
-              viewModel.playPlaylistItem(item.index)
+              if (PlaybackSession.queue.value.items.getOrNull(item.index)?.queueEntryId == item.queueEntryId) {
+                viewModel.playPlaylistItem(item.index)
+              } else {
+                viewModel.refreshPlaylistItems()
+              }
             },
             onReorder = { from, to ->
               viewModel.reorderPlaylistItem(from, to)

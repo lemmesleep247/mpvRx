@@ -1174,6 +1174,9 @@
     <string name="media_info_artwork_download">تنزيل</string>
     <string name="media_info_artwork_saved">تم حفظ صورة الغلاف</string>
     <string name="media_info_artwork_save_failed">تعذر حفظ صورة الغلاف</string>
+  <string name="media_info_export">استخراج الملف</string>
+  <string name="media_info_export_saved">تم حفظ %1$s في مجلد الإعدادات.</string>
+  <string name="media_info_export_failed">تعذر استخراج هذا المسار أو المرفق.</string>
   <string name="player_unknown_video">فيديو غير معروف</string>
   <string name="ui_home">الرئيسية</string>
   <string name="ui_recents">الأخيرة</string>
@@ -2602,7 +2605,7 @@
   <string name="hall_of_fame_featured_subtitle">أشخاص رائعون يجعلون هذا المشروع أفضل</string>
   <string name="hall_of_fame_view_all">عرض الكل</string>
   <string name="hall_of_fame_contributor_badge">مساهم</string>
-  <string name="hall_of_fame_tester_badge">مختبِر</string>
+  <string name="hall_of_fame_reporter_badge">مُبلّغ</string>
   <string name="hall_of_fame_show_section">إظهار</string>
   <string name="hall_of_fame_hide_section">إخفاء</string>
   <string name="media_widget_name">تشغيل mpvRx</string>
@@ -2894,7 +2897,7 @@
     <string name="update_ci_rollback_warning">يستعيد هذا الإصدار شيفرة أقدم للتطبيق. راجع ملاحظات الإصدار واحفظ نسخة من إعداداتك قبل التثبيت.</string>
   <string name="update_download_and_install">تنزيل وتثبيت</string>
   <string name="update_background_downloading">جارٍ تنزيل تحديث التطبيق…</string>
-  <string name="update_installing">جارٍ تثبيت التحديث…</string>
+  <string name="update_preparing">جارٍ تحضير التحديث…</string>
   <string name="update_approval_required">يحتاج Android إلى موافقتك لإكمال التثبيت. اضغط على تأكيد التثبيت.</string>
   <string name="update_confirm_install">تأكيد التثبيت</string>
   <string name="update_install_complete">تم تثبيت التحديث. اضغط لفتح mpvRx.</string>
@@ -3652,4 +3655,10 @@
   <string name="popup_play_next">الفيديو التالي</string>
   <string name="popup_play_toggle_controls">إظهار عناصر تحكم النافذة المنبثقة أو إخفاؤها</string>
   <string name="popup_play_seek">التنقل في التشغيل</string>
+  <string name="pref_audio_fast_volume_buttons_title">أزرار مستوى صوت أسرع</string>
+  <string name="pref_audio_fast_volume_buttons_summary" formatted="false">تغيير مستوى الصوت بخطوات أكبر باستخدام الأزرار الفعلية (نحو 15 ضغطة عبر نطاق النظام وخطوات تضخيم بنسبة 3% فوق 100% للفيديو). عند الإيقاف، تُستخدم خطوة واحدة لكل ضغطة لضبط دقيق</string>
+  <string name="pref_subtitles_match_size_portrait_title">ضبط حجم الترجمة في الوضع العمودي</string>
+  <string name="pref_subtitles_match_size_portrait_summary">في الوضع العمودي، يُحسب حجم الترجمة وفق الفيديو بدلاً من النافذة الطويلة حتى لا تصبح الترجمة النصية كبيرة جدًا</string>
+  <string name="pref_subtitles_inside_video_title">إبقاء الترجمة داخل الفيديو</string>
+  <string name="pref_subtitles_inside_video_summary">عرض الترجمة فوق الصورة بدلاً من الأشرطة السوداء في الوضعين العمودي والأفقي. مفيد لترجمة SRT</string>
 </resources>

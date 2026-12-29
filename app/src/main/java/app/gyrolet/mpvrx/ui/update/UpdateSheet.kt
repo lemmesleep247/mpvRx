@@ -69,7 +69,9 @@ fun UpdateSheet(
 
   ResponsiveBottomSheet(
     onDismissRequest = onDismiss,
-    dismissEnabled = !busy,
+    // Always dismissible: closing mid-download hands progress to the top banner instead
+    // of trapping the user in the sheet until the download finishes.
+    dismissEnabled = true,
     title =
       stringResource(
         when {
@@ -162,7 +164,7 @@ fun UpdateSheet(
       }
       if (state.isInstalling) {
         LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-        Text(stringResource(R.string.update_installing), style = MaterialTheme.typography.bodySmall)
+        Text(stringResource(R.string.update_preparing), style = MaterialTheme.typography.bodySmall)
       }
       if (state.queued) {
         Text(stringResource(R.string.update_download_waiting), style = MaterialTheme.typography.bodySmall)

@@ -1142,6 +1142,9 @@ Bitte starten Sie die App neu, damit alle Änderungen wirksam werden.</string>
     <string name="media_info_artwork_download">Herunterladen</string>
     <string name="media_info_artwork_saved">Cover gespeichert</string>
     <string name="media_info_artwork_save_failed">Cover konnte nicht gespeichert werden</string>
+  <string name="media_info_export">Datei extrahieren</string>
+  <string name="media_info_export_saved">%1$s wurde im Konfigurationsordner gespeichert.</string>
+  <string name="media_info_export_failed">Diese Spur oder Anlage konnte nicht extrahiert werden.</string>
   <string name="player_unknown_video">Unbekanntes Video</string>
   <string name="ui_home">Startseite</string>
   <string name="ui_recents">Zuletzt</string>
@@ -2532,7 +2535,7 @@ Bitte starten Sie die App neu, damit alle Änderungen wirksam werden.</string>
   <string name="hall_of_fame_featured_subtitle">Großartige Menschen, die dieses Projekt verbessern</string>
   <string name="hall_of_fame_view_all">Alle anzeigen</string>
   <string name="hall_of_fame_contributor_badge">Mitwirkende</string>
-  <string name="hall_of_fame_tester_badge">Testende</string>
+  <string name="hall_of_fame_reporter_badge">Meldende</string>
   <string name="hall_of_fame_show_section">Anzeigen</string>
   <string name="hall_of_fame_hide_section">Ausblenden</string>
   <string name="media_widget_name">mpvRx-Wiedergabe</string>
@@ -2796,7 +2799,7 @@ Bitte starten Sie die App neu, damit alle Änderungen wirksam werden.</string>
     <string name="update_ci_rollback_warning">Dieser Build stellt älteren App-Code wieder her. Lies vor der Installation die Versionshinweise und sichere deine Einstellungen.</string>
   <string name="update_download_and_install">Herunterladen und installieren</string>
   <string name="update_background_downloading">App-Update wird heruntergeladen…</string>
-  <string name="update_installing">Update wird installiert…</string>
+  <string name="update_preparing">Update wird vorbereitet…</string>
   <string name="update_approval_required">Android benötigt deine Bestätigung, um die Installation abzuschließen. Tippe auf Installation bestätigen.</string>
   <string name="update_confirm_install">Installation bestätigen</string>
   <string name="update_install_complete">Update installiert. Tippe, um mpvRx zu öffnen.</string>
@@ -3550,4 +3553,10 @@ Bitte starten Sie die App neu, damit alle Änderungen wirksam werden.</string>
   <string name="popup_play_next">Nächstes Video</string>
   <string name="popup_play_toggle_controls">Popup-Steuerelemente ein- oder ausblenden</string>
   <string name="popup_play_seek">Wiedergabeposition ändern</string>
+  <string name="pref_audio_fast_volume_buttons_title">Schnellere Lautstärketasten</string>
+  <string name="pref_audio_fast_volume_buttons_summary" formatted="false">Lautstärke mit den Hardwaretasten in größeren Schritten ändern (etwa 15 Tastendrücke über den Systembereich, bei Videos ab 100% in 3%-Verstärkungsschritten). Aus: ein Systemschritt pro Tastendruck für genaue Einstellung</string>
+  <string name="pref_subtitles_match_size_portrait_title">Untertitelgröße im Hochformat anpassen</string>
+  <string name="pref_subtitles_match_size_portrait_summary">Im Hochformat die Untertitelgröße am Video statt am hohen Fenster ausrichten, damit Textuntertitel nicht zu groß werden</string>
+  <string name="pref_subtitles_inside_video_title">Untertitel innerhalb des Videos halten</string>
+  <string name="pref_subtitles_inside_video_summary">Untertitel im Hoch- und Querformat auf dem Bild statt in schwarzen Balken anzeigen. Nützlich für SRT-Untertitel</string>
 </resources>

@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.absolutePadding
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -57,15 +58,23 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.addOutline
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -501,9 +510,23 @@ fun PlaylistSheet(
                 val isDraggingPrev = remember { mutableStateOf(false) }
                 LaunchedEffect(isDragging) {
                   if (isDraggingPrev.value && !isDragging) {
-                    if (dragStartIndex != -1 && dragEndIndex != -1 && dragStartIndex != dragEndIndex) {
-                      pendingOrder = displayPlaylist.map { it.queueEntryId }
-                      onReorder.invoke(dragStartIndex, dragEndIndex)
+                    if (dragStartIndex in displayPlaylist.indices &&
+                      dragEndIndex in displayPlaylist.indices &&
+                      dragStartIndex != dragEndIndex
+                    ) {
+                      val desiredOrder = displayPlaylist.map { it.queueEntryId }
+                      val originalOrder = desiredOrder.toMutableList().apply {
+                        add(dragStartIndex, removeAt(dragEndIndex))
+                      }
+                      // A script can remove rows while the drag preview is frozen. Do not
+                      // apply old positional indexes to the changed native app queue.
+                      if (PlaybackSession.queue.value.items.map { it.queueEntryId } == originalOrder) {
+                        pendingOrder = desiredOrder
+                        onReorder.invoke(dragStartIndex, dragEndIndex)
+                      } else {
+                        pendingOrder = null
+                        displayPlaylist = playlist
+                      }
                     }
                     dragInProgress = false
                     dragStartIndex = -1
@@ -521,7 +544,11 @@ fun PlaylistSheet(
                   isAudioOnly = isAudioOnly,
                   displayPosition = index,
                   shape = rowShape,
-                  onRemove = { onRemove?.invoke(index) },
+                  onRemove = {
+                    if (PlaybackSession.queue.value.items.getOrNull(index)?.queueEntryId == item.queueEntryId) {
+                      onRemove?.invoke(index)
+                    }
+                  },
                   isSwipeRemovalEnabled = swipeRemovalEnabled,
                   dragHandle = {
                     DragHandle(
@@ -543,7 +570,11 @@ fun PlaylistSheet(
                 isAudioOnly = isAudioOnly,
                 displayPosition = index,
                 shape = rowShape,
-                onRemove = { onRemove?.invoke(index) },
+                onRemove = {
+                  if (PlaybackSession.queue.value.items.getOrNull(index)?.queueEntryId == item.queueEntryId) {
+                    onRemove?.invoke(index)
+                  }
+                },
                 isSwipeRemovalEnabled = swipeRemovalEnabled,
               )
             }
@@ -704,242 +735,287 @@ fun PlaylistTrackListItem(
       animationSpec = tween(durationMillis = 120),
     ).value
 
-  Surface(
-    modifier =
-      modifier
-        .fillMaxWidth()
-        .padding(
-          horizontal = MaterialTheme.spacing.medium,
-          vertical = 0.dp,
-        ).clip(shape)
-        .graphicsLayer { translationX = swipeOffset }
-        .clickable(onClick = onClick)
-        // Re-key on the row position: the gesture invokes the removal callback captured here, so a
-        // stale key would remove the wrong item after rows shift.
-        .pointerInput(item.queueEntryId, displayPosition, isSwipeRemovalEnabled) {
-          if (!isSwipeRemovalEnabled) return@pointerInput
-          val touchSlop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
-          awaitEachGesture {
-            val down = awaitFirstDown(requireUnconsumed = false)
-            var totalDeltaX = 0f
-            var totalDeltaY = 0f
-            var dragStarted = false
-            try {
-              while (true) {
-                val event = awaitPointerEvent()
-                val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                if (!change.pressed) break
-                val currentPos = change.position
-                val prevPos = change.previousPosition
-                totalDeltaX += currentPos.x - prevPos.x
-                totalDeltaY += currentPos.y - prevPos.y
-                if (!dragStarted) {
-                  if (change.isConsumed) break
-                  if (
-                    abs(totalDeltaX) > touchSlop &&
-                    abs(totalDeltaX) > abs(totalDeltaY)
-                  ) {
-                    dragStarted = true
-                    dragging = true
-                    dragOffset = 0f
-                    change.consume()
-                  } else if (abs(totalDeltaY) > touchSlop) {
-                    // Vertical scrolling took precedence; release the gesture so the list scrolls.
-                    break
-                  }
-                } else {
-                  change.consume()
-                  dragOffset =
-                    (dragOffset + (currentPos.x - prevPos.x)).coerceIn(
-                      -swipeLimitPx,
-                      swipeLimitPx,
-                    )
-                }
-              }
-              if (dragStarted) {
-                dragging = false
-                if (abs(dragOffset) >= swipeThresholdPx) {
-                  onRemove()
-                } else {
-                  dragOffset = 0f
-                }
-              }
-            } finally {
-              if (dragStarted) dragging = false
-            }
-          }
-        },
-    color =
-      if (effectiveItem.isPlaying) {
-        animatedPlayerSheetSelectionColor(true, label = "playlistItemSelection")
-      } else {
-        playlistUnselectedRowColor()
-      },
-    shape = shape,
+  val rowHorizontalInset = MaterialTheme.spacing.medium
+  val rowHorizontalInsetPx = with(density) { rowHorizontalInset.roundToPx().toFloat() }
+
+  Box(
+    modifier = modifier.fillMaxWidth().clip(shape),
   ) {
-    Row(
+    if (isSwipeRemovalEnabled && swipeOffset != 0f) {
+      // Extend the backing strip underneath the moving row's rounded corners,
+      // masking its actual outline so translucent rows don't pick up a solid tint.
+      // Limiting it to the exposed side also keeps the opposite inset unchanged.
+      Box(
+        modifier = Modifier.matchParentSize().drawWithContent {
+          val rowWidth = (size.width - 2f * rowHorizontalInsetPx).coerceAtLeast(0f)
+          val rowLeft = rowHorizontalInsetPx + swipeOffset
+          val rowMiddle = (rowLeft + rowWidth / 2f).coerceIn(0f, size.width)
+          val rowPath = Path().apply {
+            addOutline(shape.createOutline(Size(rowWidth, size.height), layoutDirection, this@drawWithContent))
+            translate(Offset(rowLeft, 0f))
+          }
+          clipRect(
+            left = if (swipeOffset < 0f) rowMiddle else 0f,
+            right = if (swipeOffset > 0f) rowMiddle else size.width,
+          ) {
+            clipPath(rowPath, ClipOp.Difference) { this@drawWithContent.drawContent() }
+          }
+        }.background(MaterialTheme.colorScheme.primaryContainer, shape),
+      ) {
+        Box(
+          modifier = Modifier
+            .align(if (swipeOffset > 0f) AbsoluteAlignment.CenterLeft else AbsoluteAlignment.CenterRight)
+            .absolutePadding(
+              left = if (swipeOffset > 0f) rowHorizontalInset else 0.dp,
+              right = if (swipeOffset < 0f) rowHorizontalInset else 0.dp,
+            ).width(with(density) { abs(swipeOffset).toDp() }),
+          contentAlignment = Alignment.Center,
+        ) {
+          Icon(
+            Icons.RoundedFilled.Delete,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+            modifier = Modifier.size(24.dp).graphicsLayer {
+              alpha = (abs(swipeOffset) / swipeThresholdPx).coerceIn(0f, 1f)
+            },
+          )
+        }
+      }
+    }
+    Surface(
       modifier =
         Modifier
           .fillMaxWidth()
-          .padding(PlaylistItemInset),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small),
+          .padding(horizontal = rowHorizontalInset)
+          .graphicsLayer { translationX = swipeOffset }
+          .clickable(onClick = onClick)
+          // Re-key on the row position: the gesture invokes the removal callback captured here, so a
+          // stale key would remove the wrong item after rows shift.
+          .pointerInput(item.queueEntryId, displayPosition, isSwipeRemovalEnabled) {
+            if (!isSwipeRemovalEnabled) return@pointerInput
+            val touchSlop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
+            awaitEachGesture {
+              val down = awaitFirstDown(requireUnconsumed = false)
+              var totalDeltaX = 0f
+              var totalDeltaY = 0f
+              var dragStarted = false
+              try {
+                while (true) {
+                  val event = awaitPointerEvent()
+                  val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                  if (!change.pressed) break
+                  val currentPos = change.position
+                  val prevPos = change.previousPosition
+                  totalDeltaX += currentPos.x - prevPos.x
+                  totalDeltaY += currentPos.y - prevPos.y
+                  if (!dragStarted) {
+                    if (change.isConsumed) break
+                    if (
+                      abs(totalDeltaX) > touchSlop &&
+                      abs(totalDeltaX) > abs(totalDeltaY)
+                    ) {
+                      dragStarted = true
+                      dragging = true
+                      dragOffset = 0f
+                      change.consume()
+                    } else if (abs(totalDeltaY) > touchSlop) {
+                      // Vertical scrolling took precedence; release the gesture so the list scrolls.
+                      break
+                    }
+                  } else {
+                    change.consume()
+                    dragOffset =
+                      (dragOffset + (currentPos.x - prevPos.x)).coerceIn(
+                        -swipeLimitPx,
+                        swipeLimitPx,
+                      )
+                  }
+                }
+                if (dragStarted) {
+                  dragging = false
+                  if (abs(dragOffset) >= swipeThresholdPx) {
+                    onRemove()
+                  } else {
+                    dragOffset = 0f
+                  }
+                }
+              } finally {
+                if (dragStarted) dragging = false
+              }
+            }
+          },
+      color =
+        if (effectiveItem.isPlaying) {
+          animatedPlayerSheetSelectionColor(true, label = "playlistItemSelection")
+        } else {
+          playlistUnselectedRowColor()
+        },
+      shape = shape,
     ) {
-      // Thumbnail with simple background, episode number, and progress
-      Box(
+      Row(
         modifier =
           Modifier
-            .then(
-              if (isAudioItem) {
-                Modifier.size(56.dp)
-              } else {
-                Modifier.width(100.dp).height(56.dp)
-              },
-            ).clip(RoundedCornerShape(PlaylistThumbnailCorner))
-            .background(MaterialTheme.colorScheme.surfaceContainerHigh),
-        contentAlignment = Alignment.Center,
+            .fillMaxWidth()
+            .padding(PlaylistItemInset),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small),
       ) {
-        Icon(
-          imageVector = if (isAudioItem) Icons.RoundedFilled.Audiotrack else Icons.RoundedFilled.Videocam,
-          contentDescription = null,
-          tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
-          modifier = Modifier.size(24.dp),
-        )
-        if (!skipThumbnail) {
-          PlaylistThumbnail(
-            item = effectiveItem,
-            thumbnailRepository = thumbnailRepository,
-            contentDescription =
-              androidx.compose.ui.res
-                .stringResource(app.gyrolet.mpvrx.R.string.ui_thumbnail),
-            modifier = Modifier.matchParentSize(),
-            contentScale = ContentScale.Crop,
+        // Thumbnail with simple background, episode number, and progress
+        Box(
+          modifier =
+            Modifier
+              .then(
+                if (isAudioItem) {
+                  Modifier.size(56.dp)
+                } else {
+                  Modifier.width(100.dp).height(56.dp)
+                },
+              ).clip(RoundedCornerShape(PlaylistThumbnailCorner))
+              .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+          contentAlignment = Alignment.Center,
+        ) {
+          Icon(
+            imageVector = if (isAudioItem) Icons.RoundedFilled.Audiotrack else Icons.RoundedFilled.Videocam,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+            modifier = Modifier.size(24.dp),
           )
+          if (!skipThumbnail) {
+            PlaylistThumbnail(
+              item = effectiveItem,
+              thumbnailRepository = thumbnailRepository,
+              contentDescription =
+                androidx.compose.ui.res
+                  .stringResource(app.gyrolet.mpvrx.R.string.ui_thumbnail),
+              modifier = Modifier.matchParentSize(),
+              contentScale = ContentScale.Crop,
+            )
+          }
+
         }
 
-      }
-
-      // Track number in its own column between artwork and title (kept off the artwork).
-      Text(
-        text = "${displayPosition + 1}",
-        modifier = Modifier.width(28.dp),
-        textAlign = TextAlign.Center,
-        style =
-          MaterialTheme.typography.labelLarge.copy(
-            fontWeight = if (item.isPlaying) FontWeight.Bold else FontWeight.Medium,
-          ),
-        color =
-          if (item.isPlaying) {
-            accentColor
-          } else {
-            MaterialTheme.colorScheme.onSurfaceVariant
-          },
-        maxLines = 1,
-      )
-
-      // Title and info
-      Column(
-        modifier = Modifier.weight(1f),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-      ) {
+        // Track number in its own column between artwork and title (kept off the artwork).
         Text(
-          text = item.title.stripExtension(),
+          text = "${displayPosition + 1}",
+          modifier = Modifier.width(28.dp),
+          textAlign = TextAlign.Center,
           style =
-            MaterialTheme.typography.bodyMedium.copy(
-              fontWeight = if (item.isPlaying) FontWeight.Bold else FontWeight.Normal,
-              color =
-                if (item.isPlaying) {
-                  accentColor
-                } else if (item.isWatched) {
-                  MaterialTheme.colorScheme.onSurfaceVariant
-                } else {
-                  MaterialTheme.colorScheme.onSurface
-                },
+            MaterialTheme.typography.labelLarge.copy(
+              fontWeight = if (item.isPlaying) FontWeight.Bold else FontWeight.Medium,
             ),
-          maxLines = 2,
-          overflow = TextOverflow.Ellipsis,
+          color =
+            if (item.isPlaying) {
+              accentColor
+            } else {
+              MaterialTheme.colorScheme.onSurfaceVariant
+            },
+          maxLines = 1,
         )
 
-        if (item.artist.isNotBlank()) {
+        // Title and info
+        Column(
+          modifier = Modifier.weight(1f),
+          verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
           Text(
-            text = item.artist,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
+            text = item.title.stripExtension(),
+            style =
+              MaterialTheme.typography.bodyMedium.copy(
+                fontWeight = if (item.isPlaying) FontWeight.Bold else FontWeight.Normal,
+                color =
+                  if (item.isPlaying) {
+                    accentColor
+                  } else if (item.isWatched) {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                  } else {
+                    MaterialTheme.colorScheme.onSurface
+                  },
+              ),
+            maxLines = 2,
             overflow = TextOverflow.Ellipsis,
           )
-        }
 
-        // Missing metadata is not a loading state once probing has finished.
-        Row(
-          horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-          // Duration chip
-          if (item.duration.isNotEmpty()) {
-            Surface(
-              color = playlistChipColor(item.isPlaying),
-              shape = RoundedCornerShape(4.dp),
-            ) {
-              Text(
-                text = item.duration,
-                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                style =
-                  MaterialTheme.typography.labelSmall.copy(
-                    fontSize = 10.sp,
-                  ),
-                color = if (item.isPlaying) accentColor else MaterialTheme.colorScheme.onSurfaceVariant,
-              )
-            }
-          } else if (item.metadataLoading) {
-            LoadingChip(width = 40.dp)
+          if (item.artist.isNotBlank()) {
+            Text(
+              text = item.artist,
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
           }
 
-          // Resolution chip
-          if (item.resolution.isNotEmpty()) {
-            Surface(
-              color = playlistChipColor(item.isPlaying),
-              shape = RoundedCornerShape(4.dp),
-            ) {
-              Text(
-                text = item.resolution,
-                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                style =
-                  MaterialTheme.typography.labelSmall.copy(
-                    fontSize = 10.sp,
-                  ),
-                color = if (item.isPlaying) accentColor else MaterialTheme.colorScheme.onSurfaceVariant,
-              )
-            }
-          } else if (!item.isAudio && item.metadataLoading) {
-            LoadingChip(width = 60.dp)
-          }
-        }
-      }
-
-      // Status badges
-      when {
-        item.isPlaying -> {
-          val paused by PlaybackSession.propBoolean["pause"].collectAsState()
-          val isPlaybackActive = paused != true
-          Surface(
-            color = accentColor.copy(alpha = 0.15f),
-            shape = TrackShape,
+          // Missing metadata is not a loading state once probing has finished.
+          Row(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
           ) {
-            Box(
-              modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-              contentAlignment = Alignment.Center,
-            ) {
-              MiniAudioVisualizer(
-                isPlaying = isPlaybackActive,
-                color = accentColor,
-                modifier = Modifier.size(width = 16.dp, height = 14.dp),
-              )
+            // Duration chip
+            if (item.duration.isNotEmpty()) {
+              Surface(
+                color = playlistChipColor(item.isPlaying),
+                shape = RoundedCornerShape(4.dp),
+              ) {
+                Text(
+                  text = item.duration,
+                  modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                  style =
+                    MaterialTheme.typography.labelSmall.copy(
+                      fontSize = 10.sp,
+                    ),
+                  color = if (item.isPlaying) accentColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              }
+            } else if (item.metadataLoading) {
+              LoadingChip(width = 40.dp)
+            }
+
+            // Resolution chip
+            if (item.resolution.isNotEmpty()) {
+              Surface(
+                color = playlistChipColor(item.isPlaying),
+                shape = RoundedCornerShape(4.dp),
+              ) {
+                Text(
+                  text = item.resolution,
+                  modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                  style =
+                    MaterialTheme.typography.labelSmall.copy(
+                      fontSize = 10.sp,
+                    ),
+                  color = if (item.isPlaying) accentColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              }
+            } else if (!item.isAudio && item.metadataLoading) {
+              LoadingChip(width = 60.dp)
             }
           }
         }
-      }
 
-      dragHandle()
+        // Status badges
+        when {
+          item.isPlaying -> {
+            val paused by PlaybackSession.propBoolean["pause"].collectAsState()
+            val isPlaybackActive = paused != true
+            Surface(
+              color = accentColor.copy(alpha = 0.15f),
+              shape = TrackShape,
+            ) {
+              Box(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                contentAlignment = Alignment.Center,
+              ) {
+                MiniAudioVisualizer(
+                  isPlaying = isPlaybackActive,
+                  color = accentColor,
+                  modifier = Modifier.size(width = 16.dp, height = 14.dp),
+                )
+              }
+            }
+          }
+        }
+
+        dragHandle()
+      }
     }
   }
 }

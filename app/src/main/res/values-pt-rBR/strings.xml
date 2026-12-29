@@ -1142,6 +1142,9 @@ Reinicie o aplicativo para que todas as alterações entrem em vigor.</string>
     <string name="media_info_artwork_download">Baixar</string>
     <string name="media_info_artwork_saved">Capa salva</string>
     <string name="media_info_artwork_save_failed">Não foi possível salvar a capa</string>
+  <string name="media_info_export">Extrair arquivo</string>
+  <string name="media_info_export_saved">%1$s foi salvo na pasta de configuração.</string>
+  <string name="media_info_export_failed">Não foi possível extrair esta faixa ou anexo.</string>
   <string name="player_unknown_video">Vídeo desconhecido</string>
   <string name="ui_home">Início</string>
   <string name="ui_recents">Recentes</string>
@@ -2539,7 +2542,7 @@ Reinicie o aplicativo para que todas as alterações entrem em vigor.</string>
   <string name="hall_of_fame_featured_subtitle">Pessoas incríveis que tornam este projeto melhor</string>
   <string name="hall_of_fame_view_all">Ver todos</string>
   <string name="hall_of_fame_contributor_badge">Colaborador</string>
-  <string name="hall_of_fame_tester_badge">Testador</string>
+  <string name="hall_of_fame_reporter_badge">Relator</string>
   <string name="hall_of_fame_show_section">Mostrar</string>
   <string name="hall_of_fame_hide_section">Ocultar</string>
   <string name="media_widget_name">Reprodução do mpvRx</string>
@@ -2803,7 +2806,7 @@ Reinicie o aplicativo para que todas as alterações entrem em vigor.</string>
     <string name="update_ci_rollback_warning">Esta build restaura código mais antigo do app. Revise as notas da versão e faça backup das configurações antes de instalar.</string>
   <string name="update_download_and_install">Baixar e instalar</string>
   <string name="update_background_downloading">Baixando atualização do aplicativo…</string>
-  <string name="update_installing">Instalando atualização…</string>
+  <string name="update_preparing">Preparando atualização…</string>
   <string name="update_approval_required">O Android precisa da sua aprovação para concluir a instalação. Toque em Confirmar instalação.</string>
   <string name="update_confirm_install">Confirmar instalação</string>
   <string name="update_install_complete">Atualização instalada. Toque para abrir o mpvRx.</string>
@@ -3550,4 +3553,10 @@ Reinicie o aplicativo para que todas as alterações entrem em vigor.</string>
   <string name="popup_play_next">Próximo vídeo</string>
   <string name="popup_play_toggle_controls">Mostrar ou ocultar controles da janela flutuante</string>
   <string name="popup_play_seek">Alterar posição de reprodução</string>
+  <string name="pref_audio_fast_volume_buttons_title">Botões de volume mais rápidos</string>
+  <string name="pref_audio_fast_volume_buttons_summary" formatted="false">Altere o volume em passos maiores pelos botões físicos (cerca de 15 toques em toda a faixa do sistema e passos de ganho de 3% acima de 100% no vídeo). Desativado, mantém um passo do sistema por toque para precisão</string>
+  <string name="pref_subtitles_match_size_portrait_title">Ajustar tamanho das legendas no modo retrato</string>
+  <string name="pref_subtitles_match_size_portrait_summary">No modo retrato, dimensiona as legendas pelo vídeo em vez da janela alta, evitando legendas de texto muito grandes</string>
+  <string name="pref_subtitles_inside_video_title">Manter legendas dentro do vídeo</string>
+  <string name="pref_subtitles_inside_video_summary">Coloca as legendas sobre a imagem, em vez das barras pretas, nos modos retrato e paisagem. Útil para legendas SRT</string>
 </resources>

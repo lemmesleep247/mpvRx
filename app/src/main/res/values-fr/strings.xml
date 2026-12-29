@@ -1142,6 +1142,9 @@ Veuillez redémarrer l’application pour appliquer toutes les modifications.</s
     <string name="media_info_artwork_download">Télécharger</string>
     <string name="media_info_artwork_saved">Pochette enregistrée</string>
     <string name="media_info_artwork_save_failed">Impossible d’enregistrer la pochette</string>
+  <string name="media_info_export">Extraire le fichier</string>
+  <string name="media_info_export_saved">%1$s a été enregistré dans le dossier de configuration.</string>
+  <string name="media_info_export_failed">Impossible d’extraire cette piste ou pièce jointe.</string>
   <string name="player_unknown_video">Vidéo inconnue</string>
   <string name="ui_home">Accueil</string>
   <string name="ui_recents">Récents</string>
@@ -2532,7 +2535,7 @@ Veuillez redémarrer l’application pour appliquer toutes les modifications.</s
   <string name="hall_of_fame_featured_subtitle">Des personnes formidables qui améliorent ce projet</string>
   <string name="hall_of_fame_view_all">Tout voir</string>
   <string name="hall_of_fame_contributor_badge">Contributeur</string>
-  <string name="hall_of_fame_tester_badge">Testeur</string>
+  <string name="hall_of_fame_reporter_badge">Rapporteur</string>
   <string name="hall_of_fame_show_section">Afficher</string>
   <string name="hall_of_fame_hide_section">Masquer</string>
   <string name="media_widget_name">Lecture mpvRx</string>
@@ -2796,7 +2799,7 @@ Veuillez redémarrer l’application pour appliquer toutes les modifications.</s
     <string name="update_ci_rollback_warning">Cette version restaure un code plus ancien de l’application. Consultez les notes de version et sauvegardez vos paramètres avant l’installation.</string>
   <string name="update_download_and_install">Télécharger et installer</string>
   <string name="update_background_downloading">Téléchargement de la mise à jour…</string>
-  <string name="update_installing">Installation de la mise à jour…</string>
+  <string name="update_preparing">Préparation de la mise à jour…</string>
   <string name="update_approval_required">Android demande votre accord pour terminer l’installation. Appuyez sur Confirmer l’installation.</string>
   <string name="update_confirm_install">Confirmer l’installation</string>
   <string name="update_install_complete">Mise à jour installée. Appuyez pour ouvrir mpvRx.</string>
@@ -3569,4 +3572,10 @@ Veuillez redémarrer l’application pour appliquer toutes les modifications.</s
   <string name="popup_play_next">Vidéo suivante</string>
   <string name="popup_play_toggle_controls">Afficher ou masquer les commandes flottantes</string>
   <string name="popup_play_seek">Se déplacer dans la lecture</string>
+  <string name="pref_audio_fast_volume_buttons_title">Boutons de volume plus rapides</string>
+  <string name="pref_audio_fast_volume_buttons_summary" formatted="false">Modifiez le volume par pas plus grands avec les boutons physiques (environ 15 pressions sur la plage système et des pas de gain de 3 % au-delà de 100 % en vidéo). Désactivé : un pas système par pression, pour plus de précision</string>
+  <string name="pref_subtitles_match_size_portrait_title">Adapter la taille des sous-titres en portrait</string>
+  <string name="pref_subtitles_match_size_portrait_summary">En portrait, dimensionne les sous-titres selon la vidéo plutôt que la fenêtre haute, pour éviter des sous-titres texte trop grands</string>
+  <string name="pref_subtitles_inside_video_title">Garder les sous-titres dans la vidéo</string>
+  <string name="pref_subtitles_inside_video_summary">Affiche les sous-titres sur l’image plutôt que dans les bandes noires, en portrait et en paysage. Utile pour les sous-titres SRT</string>
 </resources>

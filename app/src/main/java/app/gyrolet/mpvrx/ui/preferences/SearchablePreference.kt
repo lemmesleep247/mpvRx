@@ -525,6 +525,15 @@ object SearchablePreferences {
       )
       add(
         SearchablePreference(
+          titleRes = R.string.pref_clipboard_links_title,
+          summaryRes = R.string.pref_clipboard_links_summary,
+          keywords = listOf("clipboard", "paste", "link", "url", "launch", "suggest", "stream"),
+          category = "Appearance",
+          screen = AppearancePreferencesScreen,
+        ),
+      )
+      add(
+        SearchablePreference(
           titleRes = R.string.pref_tv_seek_duration_title,
           keywords = listOf("seek", "duration", "remote", "dpad", "skip", "seconds", "custom", "tv"),
           category = "Player",
@@ -1137,6 +1146,24 @@ object SearchablePreferences {
       )
       add(
         SearchablePreference(
+          titleRes = R.string.pref_subtitles_match_size_portrait_title,
+          summaryRes = R.string.pref_subtitles_match_size_portrait_summary,
+          keywords = listOf("portrait", "subtitles", "size", "scale", "window", "vertical", "oversized"),
+          category = "Subtitles",
+          screen = SubtitlesPreferencesScreen,
+        ),
+      )
+      add(
+        SearchablePreference(
+          titleRes = R.string.pref_subtitles_inside_video_title,
+          summaryRes = R.string.pref_subtitles_inside_video_summary,
+          keywords = listOf("subtitles", "margin", "margins", "inside", "video", "black bars", "srt"),
+          category = "Subtitles",
+          screen = SubtitlesPreferencesScreen,
+        ),
+      )
+      add(
+        SearchablePreference(
           titleRes = R.string.pref_subtitles_autoload_title,
           summaryRes = R.string.pref_subtitles_autoload_summary,
           keywords = listOf("autoload", "automatic", "subtitles", "external", "load"),
@@ -1453,6 +1480,15 @@ object SearchablePreferences {
         SearchablePreference(
           titleRes = R.string.pref_audio_volume_boost_cap,
           keywords = listOf("volume", "boost", "cap", "maximum", "amplify"),
+          category = "Audio",
+          screen = AudioPreferencesScreen,
+        ),
+      )
+      add(
+        SearchablePreference(
+          titleRes = R.string.pref_audio_fast_volume_buttons_title,
+          summaryRes = R.string.pref_audio_fast_volume_buttons_summary,
+          keywords = listOf("volume", "buttons", "rocker", "step", "fast", "presses", "hardware"),
           category = "Audio",
           screen = AudioPreferencesScreen,
         ),

@@ -1136,6 +1136,9 @@
     <string name="media_info_artwork_download">下载</string>
     <string name="media_info_artwork_saved">封面图已保存</string>
     <string name="media_info_artwork_save_failed">无法保存封面图</string>
+  <string name="media_info_export">提取文件</string>
+  <string name="media_info_export_saved">已将 %1$s 保存到配置文件夹。</string>
+  <string name="media_info_export_failed">无法提取此轨道或附件。</string>
   <string name="player_unknown_video">未知视频</string>
   <string name="ui_home">主页</string>
   <string name="ui_recents">最近</string>
@@ -2523,7 +2526,7 @@
   <string name="hall_of_fame_featured_subtitle">让这个项目变得更好的优秀伙伴</string>
   <string name="hall_of_fame_view_all">查看全部</string>
   <string name="hall_of_fame_contributor_badge">贡献者</string>
-  <string name="hall_of_fame_tester_badge">测试者</string>
+  <string name="hall_of_fame_reporter_badge">报告者</string>
   <string name="hall_of_fame_show_section">显示</string>
   <string name="hall_of_fame_hide_section">隐藏</string>
   <string name="media_widget_name">mpvRx 播放</string>
@@ -2772,7 +2775,7 @@
     <string name="update_ci_rollback_warning">此构建会恢复较旧的应用代码。安装前请查看发行说明并备份设置。</string>
   <string name="update_download_and_install">下载并安装</string>
   <string name="update_background_downloading">正在下载应用更新…</string>
-  <string name="update_installing">正在安装更新…</string>
+  <string name="update_preparing">正在准备更新…</string>
   <string name="update_approval_required">Android 需要您确认才能完成安装。请点按“确认安装”。</string>
   <string name="update_confirm_install">确认安装</string>
   <string name="update_install_complete">更新已安装。点按以打开 mpvRx。</string>
@@ -3528,4 +3531,10 @@
   <string name="popup_play_next">下一个视频</string>
   <string name="popup_play_toggle_controls">显示或隐藏悬浮播放控件</string>
   <string name="popup_play_seek">调整播放进度</string>
+  <string name="pref_audio_fast_volume_buttons_title">加快音量按键调节</string>
+  <string name="pref_audio_fast_volume_buttons_summary" formatted="false">使用实体音量键以更大的步长调节音量（系统音量范围约按15次，视频音量超过100%时每次调整3%增益）。关闭后每次仅调整一档系统音量，便于精确控制</string>
+  <string name="pref_subtitles_match_size_portrait_title">在竖屏时匹配字幕大小</string>
+  <string name="pref_subtitles_match_size_portrait_summary">竖屏时根据视频而非较高的窗口计算字幕大小，避免纯文本字幕过大</string>
+  <string name="pref_subtitles_inside_video_title">将字幕保持在视频内</string>
+  <string name="pref_subtitles_inside_video_summary">横屏和竖屏均将字幕显示在画面上而非黑边中，适用于 SRT 字幕</string>
 </resources>

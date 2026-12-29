@@ -1158,6 +1158,9 @@
     <string name="media_info_artwork_download">Скачать</string>
     <string name="media_info_artwork_saved">Обложка сохранена</string>
     <string name="media_info_artwork_save_failed">Не удалось сохранить обложку</string>
+  <string name="media_info_export">Извлечь файл</string>
+  <string name="media_info_export_saved">%1$s сохранён в папке конфигурации.</string>
+  <string name="media_info_export_failed">Не удалось извлечь эту дорожку или вложение.</string>
   <string name="player_unknown_video">Неизвестное видео</string>
   <string name="ui_home">Главная</string>
   <string name="ui_recents">Недавние</string>
@@ -2566,7 +2569,7 @@
   <string name="hall_of_fame_featured_subtitle">Замечательные люди, улучшающие этот проект</string>
   <string name="hall_of_fame_view_all">Показать всех</string>
   <string name="hall_of_fame_contributor_badge">Участник</string>
-  <string name="hall_of_fame_tester_badge">Тестировщик</string>
+  <string name="hall_of_fame_reporter_badge">Автор отчётов</string>
   <string name="hall_of_fame_show_section">Показать</string>
   <string name="hall_of_fame_hide_section">Скрыть</string>
   <string name="media_widget_name">Воспроизведение mpvRx</string>
@@ -2844,7 +2847,7 @@
     <string name="update_ci_rollback_warning">Эта сборка возвращает более старый код приложения. Прочитайте примечания к выпуску и сделайте резервную копию настроек перед установкой.</string>
   <string name="update_download_and_install">Скачать и установить</string>
   <string name="update_background_downloading">Скачивание обновления приложения…</string>
-  <string name="update_installing">Установка обновления…</string>
+  <string name="update_preparing">Подготовка обновления…</string>
   <string name="update_approval_required">Android требуется ваше разрешение для завершения установки. Нажмите «Подтвердить установку».</string>
   <string name="update_confirm_install">Подтвердить установку</string>
   <string name="update_install_complete">Обновление установлено. Нажмите, чтобы открыть mpvRx.</string>
@@ -3593,4 +3596,10 @@
   <string name="popup_play_next">Следующее видео</string>
   <string name="popup_play_toggle_controls">Показать или скрыть элементы управления плавающего плеера</string>
   <string name="popup_play_seek">Перемотать воспроизведение</string>
+  <string name="pref_audio_fast_volume_buttons_title">Быстрая регулировка громкости кнопками</string>
+  <string name="pref_audio_fast_volume_buttons_summary" formatted="false">Изменяйте громкость физическими кнопками с большим шагом (около 15 нажатий на весь диапазон системы и шаг усиления 3% выше 100% для видео). При отключении сохраняется один системный шаг на нажатие</string>
+  <string name="pref_subtitles_match_size_portrait_title">Подгонять размер субтитров в портретном режиме</string>
+  <string name="pref_subtitles_match_size_portrait_summary">В портретном режиме размер субтитров определяется видео, а не высоким окном, чтобы текстовые субтитры не были слишком крупными</string>
+  <string name="pref_subtitles_inside_video_title">Размещать субтитры внутри видео</string>
+  <string name="pref_subtitles_inside_video_summary">Показывать субтитры на изображении вместо чёрных полос в портретном и альбомном режимах. Полезно для субтитров SRT</string>
 </resources>

@@ -1035,6 +1035,17 @@ class PlayerActivity :
     }
 
     lifecycleScope.launch {
+      repeatOnLifecycle(Lifecycle.State.STARTED) {
+        combine(
+          subtitlesPreferences.matchSubtitleSizeInPortrait.changes(),
+          subtitlesPreferences.subtitlesInsideVideo.changes(),
+        ) { _, _ -> Unit }.collect {
+          if (mpvInitialized && ownsPlaybackSession()) applyPortraitSubtitleLayout()
+        }
+      }
+    }
+
+    lifecycleScope.launch {
       audioPreferences.audioOrientation.changes().drop(1).collect {
         if (isAudioLayoutShown() ||
           (
@@ -1868,6 +1879,20 @@ class PlayerActivity :
    * playing video to the new renderer instead of waiting for the core to be recreated.
    */
   private fun setupLiveRendererSwitch() {
+    lifecycleScope.launch {
+      PlaybackSession.decoderAvailability
+        .map { it.embedFallback }
+        .distinctUntilChanged()
+        .drop(1)
+        .collect {
+          if (!canIssueMpvCommands()) return@collect
+          player.applyAnime4KShaders()
+          viewModel.refreshHdrScreenOutputForCurrentVideo()
+          PlaybackSession.applyDolbyVisionProfile7()
+          viewModel.motionInterpolation.refresh()
+          applyVideoTransform()
+        }
+    }
     if (!FongMiMpv.isBuildSupported) return
     lifecycleScope.launch {
       combine(
@@ -2414,11 +2439,14 @@ class PlayerActivity :
       }
     }
     lifecycleScope.launch {
+      var observedCurrentEntryId: Long? = null
       repeatOnLifecycle(Lifecycle.State.STARTED) {
         PlaybackSession.queue
           .collect { queueState ->
             val index = queueState.currentIndex
             val item = queueState.currentItem
+            val samePlayingRow = item != null && item.queueEntryId == observedCurrentEntryId
+            observedCurrentEntryId = item?.queueEntryId
             val queueChanged =
               playlist.size != queueState.items.size ||
                 playlist.indices.any { position ->
@@ -2432,6 +2460,9 @@ class PlayerActivity :
             if (item == null || index < 0 || index == playlistIndex) return@collect
 
             playlistIndex = index
+            // Removing a preceding row (for example via a script) moves the current index,
+            // not the playing file. Preserve its readiness and loaded metadata.
+            if (samePlayingRow) return@collect
             networkPlaylistConnectionId = item.networkSource?.connectionId ?: -1L
             fileName = item.title?.takeIf { it.isNotBlank() } ?: getFileNameFromUri(Uri.parse(item.originalUri))
             legacyMediaIdentifier = PlaybackIdentity.forUri(item.originalUri)
@@ -2908,6 +2939,8 @@ class PlayerActivity :
     pendingPipExitResolution = false
     handledPipDismissal = false
     wasInPipMode = false
+    applyPlaybackBrightnessPolicy()
+    applyPortraitSubtitleLayout()
 
     binding.controls.animate().cancel()
     runCatching {
@@ -2998,6 +3031,7 @@ class PlayerActivity :
       registerScreenStateReceiver()
 
       applyPlaybackBrightnessPolicy()
+      applyPortraitSubtitleLayout()
 
       if (!isInPictureInPictureMode) {
         if (!pendingPipExitResolution) wasInPipMode = false
@@ -3314,6 +3348,9 @@ class PlayerActivity :
         phase = phase,
         attachCurrentMedia = hasAttachableNotificationSession() || hasValidSavedPlaybackSession(),
       )
+    if (preparation != PlaybackLaunchPreparation.ATTACH_CURRENT_MEDIA) {
+      PlaybackSession.videoBrightness.reset()
+    }
     reusingPlaybackSessionOnLaunch =
       preparation in
       setOf(
@@ -5226,6 +5263,7 @@ class PlayerActivity :
     applySystemBarsForPlayback()
     updateOrientationForWindow()
     viewModel.onOrientationChanged()
+    applyPortraitSubtitleLayout()
     if (isReady) {
       handleConfigurationChange()
     }
@@ -5243,6 +5281,17 @@ class PlayerActivity :
   /**
    * Handles configuration changes by updating video aspect ratio.
    */
+  private fun applyPortraitSubtitleLayout() {
+    if (!mpvInitialized || !ownsPlaybackSession()) return
+    val request = SubtitleFitLayout.request(
+      portrait = resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT,
+      inPip = isInPictureInPictureMode,
+      matchSize = subtitlesPreferences.matchSubtitleSizeInPortrait.get(),
+      insideVideo = subtitlesPreferences.subtitlesInsideVideo.get(),
+    )
+    PlaybackSession.applySubtitleFitLayout(request.matchSizeWithVideo, request.insideVideo)
+  }
+
   private fun handleConfigurationChange() {
     if (!isInPictureInPictureMode) {
       // Configuration changes don't affect aspect ratio
@@ -5347,7 +5396,8 @@ class PlayerActivity :
     val durationSecs = viewModel.duration ?: 0
     val positionSecs = maxOf(viewModel.pos ?: 0, PlaybackSession.propInt["time-pos"].value ?: 0)
     if (!PlaybackSession.isAtFileEnd(durationSecs.toDouble(), positionSecs.toDouble()) &&
-      (settledGeneration == null || !PlaybackSession.hasSettledTrackEnd(settledGeneration))
+      (settledGeneration == null || !PlaybackSession.hasSettledTrackEnd(settledGeneration)) &&
+      !PlaybackSession.isPlaybackCompleted(PlaybackSession.state.value.generation)
     ) {
       // The eof-reached edge fires exactly once, but a scrub released at the end (swipe or
       // seekbar) fires it while the seek is still settling, before time-pos catches up; the
@@ -5437,7 +5487,11 @@ class PlayerActivity :
         repeat(EOF_VALIDATION_RETRY_ATTEMPTS) {
           delay(EOF_VALIDATION_RETRY_DELAY_MS)
           if (PlaybackSession.state.value.generation != generation) return@launch
-          if (PlaybackSession.getPropertyBoolean("eof-reached") != true) return@launch
+          if (PlaybackSession.getPropertyBoolean("eof-reached") != true &&
+            !PlaybackSession.isPlaybackCompleted(generation)
+          ) {
+            return@launch
+          }
           if (isAdvancingAtEof) return@launch
           val durationSecs = viewModel.duration ?: 0
           val positionSecs = maxOf(viewModel.pos ?: 0, PlaybackSession.propInt["time-pos"].value ?: 0)
@@ -5717,6 +5771,7 @@ class PlayerActivity :
   /** Restore settings and metadata for the file confirmed by this generation's FILE_LOADED. */
   private fun handleFileLoaded(loadGeneration: Long) {
     val loadedPlaybackItem = syncLoadedPlaybackItem(loadGeneration) ?: return
+    applyPortraitSubtitleLayout()
     subtitleAutoloadJob?.cancel()
     val positionRestoreOverride = PlaybackSession.positionRestoreOverride(loadGeneration)
     val initialPositionApplied = PlaybackSession.wasInitialPositionApplied(loadGeneration)
@@ -6827,7 +6882,7 @@ class PlayerActivity :
           PlaybackSession.markForeground()
           isReady = PlaybackSession.state.value.phase == PlaybackPhase.READY
           if (isReady && viewModel.isOpeningMedia.value) viewModel.onVideoLoadCompleted()
-          applyPlaybackBrightnessPolicy(isAudio = isCurrentMediaKnownAudio())
+          applyPlaybackBrightnessPolicy()
           applyLiveSessionOrientation(isAudioHint = isCurrentMediaKnownAudio())
           setOrientation()
           // Back on screen: the player's binding serves the session; the return to the screen
@@ -6871,8 +6926,9 @@ class PlayerActivity :
     setIntent(intent)
     // A new media launch drops the rotation picked for the previous video.
     PlayerOrientationPolicy.manualOrientation = null
+    PlaybackSession.videoBrightness.reset()
     applyInitialVideoOrientation(intent)
-    applyPlaybackBrightnessPolicy(isAudio = isCurrentMediaKnownAudio())
+    applyPlaybackBrightnessPolicy(isAudio = isKnownAudioLaunch(intent))
     if (!beginMediaRequest()) return
     cancelPlaybackLoadRecovery()
     pendingSavedPlaylistSelection = null
@@ -7735,6 +7791,8 @@ class PlayerActivity :
     viewModel.setAmbientPipActive(isInPictureInPictureMode)
     pipHelper.onPictureInPictureModeChanged(isInPictureInPictureMode)
     if (isInPictureInPictureMode) {
+      viewModel.resetBrightnessToSystem()
+      applyPortraitSubtitleLayout()
       pendingPipExitResolution = false
       wasInPipMode = true
       handledPipDismissal = false
@@ -8099,18 +8157,16 @@ class PlayerActivity :
       runCatching { contentResolver.getType(uri) }.getOrNull()?.startsWith("audio/") == true
 
   private fun applyPlaybackBrightnessPolicy(isAudio: Boolean = isAudioLayoutShown()) {
-    if (isTelevision || isAudio || !playerPreferences.rememberBrightness.get()) {
-      // Audio playback must never hold a per-window video brightness override. Resetting to
-      // BRIGHTNESS_OVERRIDE_NONE also restores the system brightness slider immediately.
-      viewModel.resetBrightnessToSystem()
-      return
-    }
-
-    val brightness = playerPreferences.defaultBrightness.get()
-    if (brightness == BRIGHTNESS_NOT_SET) {
+    val brightness = PlaybackSession.videoBrightness.resolve(
+      videoVisible = !isTelevision && !isAudio && !isInPictureInPictureMode,
+      rememberBrightness = playerPreferences.rememberBrightness.get(),
+      savedBrightness = playerPreferences.defaultBrightness.get(),
+    )
+    if (brightness == null) {
+      // Audio and a fresh session without a saved override follow system/auto brightness.
       viewModel.resetBrightnessToSystem()
     } else {
-      viewModel.changeBrightnessTo(brightness)
+      viewModel.applyVideoBrightnessOverride(brightness)
     }
   }
 
@@ -10438,11 +10494,6 @@ class PlayerActivity :
      * Intent action used to return playback result data to the calling activity.
      */
     private const val RESULT_INTENT = "app.gyrolet.mpvrx.ui.player.PlayerActivity.result"
-
-    /**
-     * Constant for "brightness not set".
-     */
-    private const val BRIGHTNESS_NOT_SET = -1f
 
     /**
      * Constant used when playback position is not set.

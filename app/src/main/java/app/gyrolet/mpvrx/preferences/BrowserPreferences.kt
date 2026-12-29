@@ -51,6 +51,7 @@ class BrowserPreferences(
 ) {
   companion object {
     internal const val ONBOARDING_COMPLETED_KEY = "onboarding_completed"
+    internal const val SUGGEST_CLIPBOARD_LINKS_KEY = "suggest_clipboard_links"
     internal const val DEFAULT_VIDEO_SWIPE_ZONE_PERCENT = 25
     internal val VIDEO_SWIPE_ZONE_RANGE = 1..50
   }
@@ -236,6 +237,9 @@ class BrowserPreferences(
 
   // When deleting a folder, delete all files instead of only media files
   val deleteFolderAllContents = preferenceStore.getBoolean("delete_folder_all_contents", false)
+
+  // Clipboard access is opt-in. Unaccepted links are never saved as preferences.
+  val suggestClipboardLinks = preferenceStore.getBoolean(SUGGEST_CLIPBOARD_LINKS_KEY, false)
 }
 
 class BrowserPageViewPreferences internal constructor(
