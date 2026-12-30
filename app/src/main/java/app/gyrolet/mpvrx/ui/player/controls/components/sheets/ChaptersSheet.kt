@@ -143,6 +143,7 @@ fun ChapterTrack(
         .fillMaxWidth(),
     shape = shape,
     color = containerColor,
+    border = playerSheetBorder(selected),
     tonalElevation = if (selected) 1.dp else 0.dp,
   ) {
     Row(
@@ -160,14 +161,14 @@ fun ChapterTrack(
           stringResource(R.string.player_sheets_track_title_wo_lang, index + 1, chapter.name),
           style = MaterialTheme.typography.bodyLarge,
           fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-          color = MaterialTheme.colorScheme.onSurface,
+          color = trackInk(selected),
           maxLines = 2,
           overflow = TextOverflow.Ellipsis,
         )
         Text(
           Utils.prettyTime(chapter.start.toInt()),
           style = MaterialTheme.typography.labelMedium,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          color = trackInk(selected).copy(alpha = 0.76f),
         )
       }
       trailingContent()

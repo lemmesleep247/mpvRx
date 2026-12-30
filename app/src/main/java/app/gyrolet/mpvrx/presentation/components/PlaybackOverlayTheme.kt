@@ -5,8 +5,8 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -44,15 +44,22 @@ import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import app.gyrolet.mpvrx.ui.components.themedFilterChipColors
 import app.gyrolet.mpvrx.ui.liquidglass.LocalKyantPlayerBackdrop
 import app.gyrolet.mpvrx.ui.liquidglass.LocalPlayerGlassSurfaceActive
 import app.gyrolet.mpvrx.ui.liquidglass.playerGlassSurface
 import app.gyrolet.mpvrx.ui.liquidglass.playerGlassSurfaceEnabled
 import app.gyrolet.mpvrx.ui.player.controls.components.panels.PlaybackPanelHeader
 import app.gyrolet.mpvrx.ui.player.controls.components.rememberTvInitialFocusRequester
+import app.gyrolet.mpvrx.ui.player.controls.components.sheets.playerSheetSelectionColor
+import app.gyrolet.mpvrx.ui.player.controls.components.sheets.trackInk
 import app.gyrolet.mpvrx.ui.player.controls.components.tvFocusGroup
 import app.gyrolet.mpvrx.ui.player.controls.components.tvInitialFocus
+import app.gyrolet.mpvrx.ui.theme.AppConnectedShapeTokens
 import app.gyrolet.mpvrx.ui.theme.AppMotion
+import app.gyrolet.mpvrx.ui.theme.ConnectedLayout
+import app.gyrolet.mpvrx.ui.theme.LocalDarkThemeComponentOverrides
+import app.gyrolet.mpvrx.ui.theme.LocalThemeComponentOverrides
 
 // Keep video overlays readable over bright frames, independent of the library theme.
 internal val LocalPlaybackSheets = staticCompositionLocalOf { false }
@@ -85,6 +92,7 @@ internal fun PlaybackOverlayTheme(glass: Boolean = playerGlassSurfaceEnabled(), 
   val shapes = remember { Shapes(small = TrackShape, medium = TrackShape, large = TrackShape, extraLarge = RoundedCornerShape(16.dp)) }
   CompositionLocalProvider(
     LocalOverlayStyle provides true,
+    LocalThemeComponentOverrides provides LocalDarkThemeComponentOverrides.current,
     LocalCompactSheetControls provides true,
     LocalContentColor provides Color.White,
     LocalPlayerGlassSurfaceActive provides glass,
@@ -215,7 +223,7 @@ internal fun TrackSheet(
   onDismissRequest: () -> Unit,
   modifier: Modifier,
   adjustmentsFirst: Boolean = false,
-  languages: LazyListScope.() -> Unit = {},
+  languages: LazyListScope.(ConnectedLayout) -> Unit = {},
   hasLanguages: Boolean = false,
   tracks: LazyListScope.() -> Unit,
   adjustments: LazyListScope.() -> Unit,
@@ -229,13 +237,13 @@ internal fun TrackSheet(
   ) {
     PlaybackPanelHeader(title, onDismissRequest)
     BoxWithConstraints(modifier.fillMaxWidth().weight(1f, fill = false)) {
-      val padding = PaddingValues(vertical = 8.dp)
+      val padding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
       if (maxWidth >= if (hasLanguages) 688.dp else 536.dp) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
           LazyColumn(Modifier.weight(1f), contentPadding = padding, content = adjustments)
           LazyColumn(Modifier.weight(1f), contentPadding = padding, content = tracks)
           if (hasLanguages) {
-            LazyColumn(Modifier.width(152.dp), contentPadding = padding, content = languages)
+            LazyColumn(Modifier.width(152.dp), contentPadding = padding) { languages(ConnectedLayout.Vertical) }
           }
         }
       } else {
@@ -243,7 +251,7 @@ internal fun TrackSheet(
           if (adjustmentsFirst) adjustments()
           if (hasLanguages) {
             item {
-              LazyRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), content = languages)
+              LazyRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(AppConnectedShapeTokens.spacing)) { languages(ConnectedLayout.Horizontal) }
             }
           }
           tracks()
@@ -296,11 +304,12 @@ internal fun PlaybackOptions(
 
 @Composable
 internal fun playbackChipColors() = with(MaterialTheme.colorScheme) {
-  androidx.compose.material3.FilterChipDefaults.filterChipColors(
-    containerColor = onSurface.copy(alpha = 0.08f),
-    selectedContainerColor = primary,
-    selectedLabelColor = onPrimary,
-    selectedLeadingIconColor = onPrimary,
-    selectedTrailingIconColor = onPrimary,
+  themedFilterChipColors(
+    containerColor = playerSheetSelectionColor(false),
+    labelColor = onSurface,
+    selectedContainerColor = playerSheetSelectionColor(true),
+    selectedLabelColor = trackInk(true),
+    selectedLeadingIconColor = trackInk(true),
+    selectedTrailingIconColor = trackInk(true),
   )
 }

@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -57,6 +58,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -71,7 +73,6 @@ import androidx.compose.ui.unit.sp
 import app.gyrolet.mpvrx.R
 import app.gyrolet.mpvrx.preferences.AiPreferences
 import app.gyrolet.mpvrx.presentation.components.AppComboBoxChip
-import app.gyrolet.mpvrx.presentation.components.AppTextField as OutlinedTextField
 import app.gyrolet.mpvrx.presentation.components.PlayerSheet
 import app.gyrolet.mpvrx.presentation.components.RemoteImage
 import app.gyrolet.mpvrx.presentation.components.TrackShape
@@ -79,17 +80,21 @@ import app.gyrolet.mpvrx.repository.ai.AiService
 import app.gyrolet.mpvrx.repository.subtitle.OnlineSubtitle
 import app.gyrolet.mpvrx.repository.subtitle.subdlGroupEpisodeRange
 import app.gyrolet.mpvrx.repository.subtitle.withSelectedSubdlGroupEpisode
-import app.gyrolet.mpvrx.ui.components.AppToast as Toast
 import app.gyrolet.mpvrx.ui.icons.Icon
 import app.gyrolet.mpvrx.ui.icons.Icons
 import app.gyrolet.mpvrx.ui.player.controls.components.FormatBadge
 import app.gyrolet.mpvrx.ui.player.subtitleFormatBadge
+import app.gyrolet.mpvrx.ui.theme.ConnectedLayout
+import app.gyrolet.mpvrx.ui.theme.connectedShape
 import app.gyrolet.mpvrx.ui.theme.spacing
+import app.gyrolet.mpvrx.ui.theme.themeProgressColor
 import app.gyrolet.mpvrx.utils.media.MediaInfoParser
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.coroutines.launch
 import org.koin.compose.koinInject
+import app.gyrolet.mpvrx.presentation.components.AppTextField as OutlinedTextField
+import app.gyrolet.mpvrx.ui.components.AppToast as Toast
 
 sealed class OnlineSubtitleItem {
   data class OnlineTrack(
@@ -284,7 +289,7 @@ fun OnlineSubtitleSearchSheet(
       if (busy) {
         LinearProgressIndicator(
           modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp).height(2.dp),
-          color = MaterialTheme.colorScheme.primary,
+          color = themeProgressColor(),
         )
       }
 
@@ -381,20 +386,22 @@ fun OnlineSubtitleSearchSheet(
             }
           }
         }
-        items(
+        val rowShapes = playerConnectedEntryShapes(items) { it is OnlineSubtitleItem.OnlineTrack }
+        itemsIndexed(
           items,
-          key = { item ->
+          key = { _, item ->
             when (item) {
               is OnlineSubtitleItem.OnlineTrack -> item.subtitle.id ?: item.hashCode().toString()
               is OnlineSubtitleItem.Header -> item.title
               is OnlineSubtitleItem.Divider -> "divider"
             }
           },
-          contentType = { item -> item.javaClass.simpleName },
-        ) { item ->
+          contentType = { _, item -> item.javaClass.simpleName },
+        ) { index, item ->
           when (item) {
             is OnlineSubtitleItem.OnlineTrack -> {
               OnlineSubtitleRow(
+                shape = checkNotNull(rowShapes[index]),
                 subtitle = item.subtitle,
                 onDownload = onDownloadOnline,
                 modifier = Modifier.padding(horizontal = MaterialTheme.spacing.small, vertical = 2.dp),
@@ -455,6 +462,7 @@ fun OnlineSubtitleRow(
   subtitle: OnlineSubtitle,
   onDownload: (OnlineSubtitle) -> Unit,
   modifier: Modifier = Modifier,
+  shape: Shape = connectedShape(0, 1, ConnectedLayout.Vertical),
 ) {
   val groupEpisodes = remember(subtitle) { subtitle.subdlGroupEpisodeRange()?.toList().orEmpty() }
   var selectedGroupEpisode by remember(subtitle.id, subtitle.url, groupEpisodes.firstOrNull()) {
@@ -467,15 +475,16 @@ fun OnlineSubtitleRow(
     modifier =
       modifier
         .fillMaxWidth()
-        .clip(MaterialTheme.shapes.medium)
+        .clip(shape)
         .clickable { onDownload(subtitleForDownload) },
-    shape = MaterialTheme.shapes.medium,
+    shape = shape,
     color =
       if (subtitle.isHashMatch) {
-        MaterialTheme.colorScheme.primaryContainer
+        playerSheetSelectionColor(true)
       } else {
         playbackRowColor()
       },
+    border = playerSheetBorder(subtitle.isHashMatch),
   ) {
     Row(
       modifier =

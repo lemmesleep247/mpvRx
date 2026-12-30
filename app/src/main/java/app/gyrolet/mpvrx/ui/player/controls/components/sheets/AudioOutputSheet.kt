@@ -55,6 +55,9 @@ import app.gyrolet.mpvrx.ui.components.AppSlider
 import app.gyrolet.mpvrx.ui.icons.Icon
 import app.gyrolet.mpvrx.ui.icons.Icons
 import app.gyrolet.mpvrx.ui.player.controls.components.tvFocusHighlight
+import app.gyrolet.mpvrx.ui.theme.AppConnectedShapeTokens
+import app.gyrolet.mpvrx.ui.theme.ConnectedLayout
+import app.gyrolet.mpvrx.ui.theme.connectedShape
 import app.gyrolet.mpvrx.utils.logging.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -79,7 +82,7 @@ internal fun AudioOutputSheet(
   val settingsContext = LocalActivity.current ?: context
   val audioManager = remember(context) { checkNotNull(context.getSystemService(AudioManager::class.java)) }
   val lifecycle = LocalLifecycleOwner.current.lifecycle
-  val shape = MaterialTheme.shapes.large
+  val shape = connectedShape(0, 1, ConnectedLayout.Vertical)
   var routes by remember(audioManager) { mutableStateOf(emptyList<OutputDevice>()) }
   var volume by remember(audioManager) { mutableStateOf<MediaVolume?>(null) }
   var volumeWriteVersion by remember(audioManager) { mutableIntStateOf(0) }
@@ -127,27 +130,29 @@ internal fun AudioOutputSheet(
       verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
       if (routes.isEmpty()) {
-        Surface(shape = shape, color = playerSheetSelectionColor(false)) {
+        Surface(shape = shape, color = playerSheetSelectionColor(false), border = playerSheetBorder(false)) {
           OutputRow(
             title = stringResource(R.string.audio_output_system_managed),
             icon = { AudioOutputGlyph() },
           )
         }
       } else {
-        routes.forEach { device ->
-          Surface(shape = shape, color = playerSheetSelectionColor(true)) {
-            OutputRow(
-              title = device.label(),
-              subtitle = stringResource(R.string.audio_output_current_device),
-              icon = { Icon(device.icon, contentDescription = null, modifier = Modifier.size(20.dp)) },
-              trailing = {
-                Icon(
-                  Icons.RoundedFilled.Check,
-                  contentDescription = null,
-                  modifier = Modifier.size(20.dp),
-                )
-              },
-            )
+        Column(verticalArrangement = Arrangement.spacedBy(AppConnectedShapeTokens.spacing)) {
+          routes.forEachIndexed { index, device ->
+            Surface(shape = connectedShape(index, routes.size, ConnectedLayout.Vertical), color = playerSheetSelectionColor(true), border = playerSheetBorder(true), contentColor = trackInk(true)) {
+              OutputRow(
+                title = device.label(),
+                subtitle = stringResource(R.string.audio_output_current_device),
+                icon = { Icon(device.icon, contentDescription = null, modifier = Modifier.size(20.dp)) },
+                trailing = {
+                  Icon(
+                    Icons.RoundedFilled.Check,
+                    contentDescription = null,
+                    modifier = Modifier.size(20.dp),
+                  )
+                },
+              )
+            }
           }
         }
       }
@@ -156,6 +161,7 @@ internal fun AudioOutputSheet(
         onClick = { outputPickerFailed = !openAndroidOutputPicker(settingsContext) },
         shape = shape,
         color = playerSheetSelectionColor(false),
+        border = playerSheetBorder(false),
         modifier = Modifier.tvFocusHighlight(shape),
       ) {
         OutputRow(
@@ -182,7 +188,7 @@ internal fun AudioOutputSheet(
         Text(stringResource(R.string.audio_output_picker_unavailable), color = MaterialTheme.colorScheme.error)
       }
 
-      Surface(shape = shape, color = playerSheetSelectionColor(false)) {
+      Surface(shape = shape, color = playerSheetSelectionColor(false), border = playerSheetBorder(false)) {
         Row(
           modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
           horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -227,6 +233,7 @@ internal fun AudioOutputSheet(
         onClick = onOpenAudioInfo,
         shape = shape,
         color = playerSheetSelectionColor(false),
+        border = playerSheetBorder(false),
         modifier = Modifier.tvFocusHighlight(shape),
       ) {
         OutputRow(

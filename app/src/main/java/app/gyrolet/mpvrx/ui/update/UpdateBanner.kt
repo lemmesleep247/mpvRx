@@ -17,7 +17,6 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -29,7 +28,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
@@ -51,6 +50,7 @@ import app.gyrolet.mpvrx.R
 import app.gyrolet.mpvrx.domain.update.Asset
 import app.gyrolet.mpvrx.domain.update.Release
 import app.gyrolet.mpvrx.ui.browser.components.browserHeaderColor
+import app.gyrolet.mpvrx.ui.theme.themeProgressColor
 import app.gyrolet.mpvrx.ui.icons.Icon as AppIcon
 import app.gyrolet.mpvrx.ui.icons.Icons
 import app.gyrolet.mpvrx.ui.player.controls.components.tvFocusHighlight
@@ -79,13 +79,47 @@ fun UpdateBannerHost(
       if (it == Color.Transparent) MaterialTheme.colorScheme.surfaceContainerHigh else it
     }
 
+  val targetProgress =
+    if (reserveStatusBarInset && state.isDownloading && !state.queued && state.progress >= 0f) {
+      state.progress / 100f
+    } else {
+      0f
+    }.coerceIn(0f, 1f)
+  val progress by
+    animateFloatAsState(
+      targetValue = targetProgress,
+      animationSpec = tween(durationMillis = if (reducedMotion) 0 else 180),
+      label = "updateBannerProgress",
+    )
+  val progressColor = themeProgressColor()
+  // Fade the fill with the banner on exit, while keeping the inset allocated.
+  val fillVisibility by animateFloatAsState(
+    targetValue = if (visibilityState.targetState) 1f else 0f,
+    animationSpec = tween(durationMillis = if (reducedMotion) 0 else if (visibilityState.targetState) 180 else 150),
+    label = "updateBannerFillVisibility",
+  )
+
   // Insets are not part of the animated height. The browser consumes this same
   // inset only while the banner hosts it, so the header never slides under the
-  // system status bar or snaps down at the end of the transition.
+  // system status bar or snaps down at the end of the transition. Keep the
+  // reserved top space even when an external installer chooser hides the status bar.
   Column(
     modifier =
       if (reserveStatusBarInset) {
-        Modifier.fillMaxWidth().background(containerColor).windowInsetsPadding(WindowInsets.statusBars)
+        Modifier
+          .fillMaxWidth()
+          // Draw before insets are applied so one continuous fill covers both the
+          // status bar and the animated banner body, without moving the inset.
+          .drawBehind {
+            drawRect(containerColor)
+            if (progress > 0f && fillVisibility > 0f) {
+              drawRect(
+                color = progressColor.copy(alpha = 0.22f * fillVisibility),
+                size = Size(width = size.width * progress, height = size.height),
+              )
+            }
+          }
+          .windowInsetsPadding(WindowInsets.statusBarsIgnoringVisibility)
       } else {
         Modifier
       },
@@ -109,7 +143,6 @@ fun UpdateBannerHost(
         state = state,
         release = release,
         asset = asset,
-        containerColor = containerColor,
         onOpenSheet = onOpenSheet,
         onDownload = onDownload,
         onInstall = onInstall,
@@ -124,27 +157,11 @@ private fun AppUpdateBanner(
   state: UpdateUiState,
   release: Release,
   asset: Asset,
-  containerColor: Color,
   onOpenSheet: () -> Unit,
   onDownload: () -> Unit,
   onInstall: () -> Unit,
   onDismissBanner: () -> Unit,
 ) {
-  val reducedMotion = AppMotion.shouldReduceMotion()
-  val targetProgress =
-    if (state.isDownloading && !state.queued && state.progress >= 0f) {
-      state.progress / 100f
-    } else {
-      0f
-    }.coerceIn(0f, 1f)
-  val progress by
-    animateFloatAsState(
-      targetValue = targetProgress,
-      animationSpec = tween(durationMillis = if (reducedMotion) 0 else 180),
-      label = "updateBannerProgress",
-    )
-  val progressColor = MaterialTheme.colorScheme.primary
-
   val subtitle =
     when {
       state.downloadError -> stringResource(R.string.update_download_failed)
@@ -178,15 +195,6 @@ private fun AppUpdateBanner(
     modifier =
       Modifier
         .fillMaxWidth()
-        .drawBehind {
-          drawRect(containerColor)
-          if (progress > 0f) {
-            drawRect(
-              color = progressColor.copy(alpha = 0.22f),
-              size = Size(width = size.width * progress, height = size.height),
-            )
-          }
-        }
         .tvFocusHighlight(RoundedCornerShape(8.dp), clipToShape = false)
         .clickable(onClick = onOpenSheet),
   ) {

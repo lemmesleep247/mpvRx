@@ -59,6 +59,9 @@ import app.gyrolet.mpvrx.ui.player.PlayerViewModel
 import app.gyrolet.mpvrx.ui.player.controls.CARDS_MAX_WIDTH
 import app.gyrolet.mpvrx.ui.player.controls.panelCardsColors
 import app.gyrolet.mpvrx.ui.player.defaultSubtitleFontDisplayName
+import app.gyrolet.mpvrx.ui.theme.AppConnectedShapeTokens
+import app.gyrolet.mpvrx.ui.theme.ConnectedLayout
+import app.gyrolet.mpvrx.ui.theme.connectedShape
 import app.gyrolet.mpvrx.ui.theme.spacing
 import app.gyrolet.mpvrx.ui.utils.currentMpvConfigOverrideOptions
 import app.gyrolet.mpvrx.utils.media.SubtitleFontChoice
@@ -140,15 +143,13 @@ fun SubtitleSettingsTypographyCard(
     colors = panelCardsColors(),
     shape = shape,
   ) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(AppConnectedShapeTokens.spacing)) {
       AssOverrideWarningBanner(viewModel = viewModel, preferences = preferences)
 
       val isBold by PlaybackSession.propBoolean["sub-bold"].collectAsState()
       val isItalic by PlaybackSession.propBoolean["sub-italic"].collectAsState()
       val mpvJustify by PlaybackSession.propString["sub-justify"].collectAsState()
-      val justify by remember {
-        derivedStateOf { SubtitleJustification.entries.first { it.value == mpvJustify } }
-      }
+      val justify = SubtitleJustification.fromMpvValue(mpvJustify)
       val font by PlaybackSession.propString["sub-font"].collectAsState()
       val fontSize by PlaybackSession.propInt["sub-font-size"].collectAsState()
       val mpvBorderStyle by PlaybackSession.propString["sub-border-style"].collectAsState()
@@ -166,7 +167,8 @@ fun SubtitleSettingsTypographyCard(
       val backgroundRadius by PlaybackSession.propInt["sub-back-radius"].collectAsState()
       // The radius only shapes the background box, so it shows with that style alone.
       val showBackgroundRadius = borderStyle == SubtitlesBorderStyle.BackgroundBox
-      PanelControl {
+      val typographyCount = if (showBackgroundRadius) 7 else 6
+      PanelControl(shape = connectedShape(0, typographyCount, ConnectedLayout.Vertical)) {
         Row(
           Modifier
             .fillMaxWidth()
@@ -235,7 +237,7 @@ fun SubtitleSettingsTypographyCard(
           }
         }
       }
-      PanelControl {
+      PanelControl(shape = connectedShape(1, typographyCount, ConnectedLayout.Vertical)) {
         Row(
           modifier = Modifier.padding(horizontal = MaterialTheme.spacing.medium),
           horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.medium),
@@ -280,7 +282,7 @@ fun SubtitleSettingsTypographyCard(
           )
         }
       }
-      PanelControl {
+      PanelControl(shape = connectedShape(2, typographyCount, ConnectedLayout.Vertical)) {
         SliderItem(
           label = stringResource(R.string.player_sheets_sub_typography_font_size),
           max = 100,
@@ -296,7 +298,7 @@ fun SubtitleSettingsTypographyCard(
           Icon(Icons.RoundedFilled.FormatSize, null)
         }
       }
-      PanelControl {
+      PanelControl(shape = connectedShape(3, typographyCount, ConnectedLayout.Vertical)) {
         Row(
           modifier =
             Modifier.padding(
@@ -324,7 +326,7 @@ fun SubtitleSettingsTypographyCard(
           )
         }
       }
-      PanelControl {
+      PanelControl(shape = connectedShape(4, typographyCount, ConnectedLayout.Vertical)) {
         SliderItem(
           stringResource(R.string.player_sheets_sub_typography_border_size),
           value = borderSize ?: preferences.borderSize.get(),
@@ -339,7 +341,7 @@ fun SubtitleSettingsTypographyCard(
           icon = { Icon(Icons.RoundedFilled.BorderColor, null) },
         )
       }
-      PanelControl {
+      PanelControl(shape = connectedShape(5, typographyCount, ConnectedLayout.Vertical)) {
         SliderItem(
           stringResource(R.string.player_sheets_subtitles_shadow_offset),
           value = localShadowOffset.coerceIn(-20, 20),
@@ -359,7 +361,7 @@ fun SubtitleSettingsTypographyCard(
         )
       }
       if (showBackgroundRadius) {
-        PanelControl {
+        PanelControl(shape = connectedShape(6, typographyCount, ConnectedLayout.Vertical)) {
           val radius = (backgroundRadius ?: preferences.backgroundRadius.get()).coerceIn(0, 40)
           SliderItem(
             stringResource(R.string.player_sheets_subtitles_background_radius),
